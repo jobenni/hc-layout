@@ -1,44 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, focused, layout, theme, settings, openOverlay, closeOverlay, nextCommand, checking, window as appWindow } from "herdr";
+import { panes, focused, theme, nextCommand, checking, window as appWindow } from "herdr";
 import { readClaudeTerminal, readRuns, readSteps, isRunInProgress, machineOfSpace } from "./workflow-files.js";
+import { openViewer } from "./viewer-overlay.js";
 
 const POLL_EVERY_MS = 4000;
-
-function findNode(node, id) {
-  if (!node || typeof node !== "object") return null;
-  if (node.id === id) return node;
-  for (const child of node.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-function pxOf(node, fallback) {
-  return node?.size?.px ?? fallback;
-}
-
-/** The tab area (`main`) in window pixels, from the layout's sizes (at zoom 1) and the window's. */
-function tabAreaBounds() {
-  const root = layout();
-  const zoom = Number(settings().zoom) || 1;
-  const sidebar = findNode(root, "sidebar");
-  const workBody = findNode(root, "work-body");
-  const panel = findNode(root, "panel");
-  const padding = workBody?.padding ?? 8;
-  const gap = workBody?.gap ?? 8;
-  const left = (sidebar && !sidebar.hidden ? pxOf(sidebar, 268) : 0) + padding;
-  const top = pxOf(findNode(root, "tabs"), 42) + padding;
-  const right = padding + (panel && !panel.hidden ? pxOf(panel, 368) + gap : 0);
-  const viewport = globalThis.window.viewport_size();
-  return {
-    x: left * zoom,
-    y: top * zoom,
-    width: viewport.width - (left + right) * zoom,
-    height: viewport.height - (top + padding) * zoom,
-  };
-}
 
 function claudePaneToWatch() {
   const tab = focused()?.tab;
@@ -49,7 +15,6 @@ function claudePaneToWatch() {
 export class WorkflowButton {
   init(cx) {
     this.watched = null;
-    this.viewerOverlay = null;
     this.shown = null;
     this.reading = false;
     cx.timer.every(POLL_EVERY_MS, (cx) => {
@@ -58,7 +23,7 @@ export class WorkflowButton {
     this.refresh(cx);
     cx.spawn(async () => {
       for (;;) {
-        if ((await nextCommand()) === "open" && this.shown) this.openViewer();
+        if ((await nextCommand()) === "open" && this.shown) this.showRunInProgress();
       }
     });
   }
@@ -96,22 +61,9 @@ export class WorkflowButton {
     return { terminal, machine, pid: claude.pid, run, finished, started: steps.length };
   }
 
-  openViewer() {
+  showRunInProgress() {
     const { terminal, machine, pid, run } = this.shown;
-    const area = tabAreaBounds();
-    const zoom = Number(settings().zoom) || 1;
-    if (this.viewerOverlay) closeOverlay(this.viewerOverlay);
-    // A frameless window over the whole tab area: the viewer veils it and centers its card.
-    // Not a popup: a popup is capped below the size asked for.
-    this.viewerOverlay = openOverlay({
-      mod: "claude-workflow",
-      kind: "window",
-      frame: "none",
-      props: { role: "viewer", terminal, tab: focused()?.tab, machine, pid, runId: run.runId },
-      at: { x: Math.round(area.x), y: Math.round(area.y) },
-      width: Math.round(area.width / zoom),
-      height: Math.round(area.height / zoom),
-    });
+    openViewer({ terminal, tab: focused()?.tab, machine, pid, runId: run.runId });
   }
 
   render(cx) {
@@ -132,7 +84,7 @@ export class WorkflowButton {
       .hover((s) => s.bg(t.hover))
       .tooltip("Voir le workflow en cours")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click(() => this.openViewer())
+      .on_click(() => this.showRunInProgress())
       .child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900))
       .child(div().font_medium().max_w(220).truncate().child(run.name ?? "Workflow"))
       .child(div().text_color(t.dim).child(`${finished}/${started}`));

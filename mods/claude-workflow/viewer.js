@@ -2,6 +2,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { props, focused, theme, settings, closeOverlay, watchFolder, checking } from "herdr";
 import { readRuns, readSteps, readTranscript, transcriptFile, phasesWithSteps } from "./workflow-files.js";
+import { tabAreaPlacement, samePlacement, openViewer } from "./viewer-overlay.js";
 
 const FALLBACK_REFRESH_MS = 5000;
 const EVENTS_PER_PAGE = 200;
@@ -12,6 +13,7 @@ const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CARD_SHARE_OF_PANE = "90%";
 const VEIL_ON_DARK = "#000000a6";
 const VEIL_ON_LIGHT = "#00000059";
+const RESIZE_SETTLE_MS = 150;
 
 function formatDuration(ms) {
   if (!(ms >= 0)) return "";
@@ -53,17 +55,18 @@ function emptyTranscript() {
 
 export class WorkflowViewer {
   init(cx) {
-    const { machine, pid, runId } = props();
+    const { machine, pid, runId, selectedAgentId, pickedByHand, expanded } = props();
     this.machine = machine ?? null;
     this.pid = pid;
     this.runId = runId;
     this.run = null;
     this.steps = [];
     this.error = null;
-    this.selectedAgentId = null;
-    this.pickedByHand = false;
+    this.selectedAgentId = selectedAgentId ?? null;
+    this.pickedByHand = pickedByHand ?? false;
     this.transcripts = new Map();
-    this.expanded = new Set();
+    this.expanded = new Set(expanded ?? []);
+    this.reopenScheduled = false;
     this.pagesShown = 1;
     this.scrollToEndPending = true;
     this.loading = false;
@@ -192,8 +195,27 @@ export class WorkflowViewer {
     }
   }
 
+  // A window keeps the size it opened with: when the tab area changes, open a new one in its place.
+  followTabArea(cx) {
+    if (this.reopenScheduled || this.closed || samePlacement(tabAreaPlacement(), props().placement)) return;
+    this.reopenScheduled = true;
+    cx.timer.after(RESIZE_SETTLE_MS, () => {
+      this.reopenScheduled = false;
+      if (this.closed || samePlacement(tabAreaPlacement(), props().placement)) return;
+      const { terminal, tab, machine, pid, runId } = props();
+      this.close();
+      openViewer({
+        terminal, tab, machine, pid, runId,
+        selectedAgentId: this.selectedAgentId,
+        pickedByHand: this.pickedByHand,
+        expanded: [...this.expanded],
+      });
+    });
+  }
+
   render(cx) {
     this.closeWhenTabLeft();
+    this.followTabArea(cx);
     const t = theme();
     return h_flex()
       .id("workflow-veil")
