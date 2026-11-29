@@ -6,6 +6,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates } from "herdr";
+import { machineKey } from "./machine-files.js";
+import { forgeOf, checksSummary } from "./forge.js";
+import { DEFAULT_WORKSPACE, readWorkspaces, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
 // The layout's update check, repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
 // install.sh records the commit it installed in <appHome>/hc-layout.json; shared("benni.update") = { installed, latest }.
@@ -76,6 +79,8 @@ const sessionIndent = (tree) => (tree ? NESTED_SESSION_INDENT : SESSION_INDENT);
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
+const routinesMark = (size, t) => h_flex().size(size).flex_none().rounded(5).bg(t.raised).items_center().justify_center()
+  .child(svg("mods/workspace-chrome/clock.svg").size(size * 0.67).text_color(t.muted));
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
@@ -94,6 +99,34 @@ const CARDED_STATUSES = ["blocked", "working"];
 // Sessions at rest stay carded this long after their last change.
 const RESTING_STATUSES = ["done", "idle"];
 const RESTING_CARD_TTL = 86400000;
+// The spaces benni-routines runs its routines in, one per machine (shared("benni.machines.routines"), app ids):
+// last among their machine's spaces, folded once when they appear, a clock instead of an avatar, and kept out
+// of "En cours" and "Au repos" (a blocked routine still needs you).
+const routinesSpaceIds = () => new Set(Object.values(shared("benni.machines.routines") ?? {}).map((store) => store?.spaceId).filter(Boolean));
+const isRoutinesSpace = (spaceId) => routinesSpaceIds().has(spaceId);
+const isRoutineSession = (a) => Boolean(a.space) && isRoutinesSpace(a.space);
+// Each machine's routines (shared("benni.machines.routines")) and their next runs (shared("benni.routines.next"),
+// epoch ms, both written by benni-routines), listed above the machine's workspace tabs.
+const routinesStoreOf = (machine) => (shared("benni.machines.routines") ?? {})[machineKey(machine)] ?? null;
+const nextRunsOf = (machine) => (shared("benni.routines.next") ?? {})[machineKey(machine)] ?? {};
+// A mod command takes no arguments: the screen reads what to show from this key, as for a toast's run.
+const openRoutinesScreen = (machine, routineId = null) => {
+  setShared("benni.routines.show", { machine: machineKey(machine), routine: routineId });
+  run("benni-routines.open-target");
+};
+const ROUTINES_LIST_MAX_HEIGHT = 180;
+const DAY_NAMES = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const MONTH_NAMES = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+// "14:05" today, "demain 09:00", "lun. 09:00" within the week, else "3 déc.".
+function nextRunText(time, now = Date.now()) {
+  const date = new Date(time);
+  const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const dayDiff = Math.round((new Date(time).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000);
+  if (dayDiff <= 0) return clock;
+  if (dayDiff === 1) return `demain ${clock}`;
+  if (dayDiff < 7) return `${DAY_NAMES[date.getDay()]} ${clock}`;
+  return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]}`;
+}
 // gh (and git pushing through gh's credentials) answers as the folder's account only through its mise env (GH_TOKEN).
 const WITH_FOLDER_ENV = 'command -v mise >/dev/null 2>&1 && exec mise exec -- "$@"; exec "$@"';
 
@@ -112,14 +145,11 @@ async function runGit(args, cwd, on) {
 // the next step as a button (open the PR, hand the failing CI to the agent, clean up once merged).
 const PR_TTL = 30000;
 const PR_TTL_IN_BACKGROUND = 120000;
-const PR_FIELDS = "number,title,url,state,isDraft,headRefOid,statusCheckRollup";
 const TRUNK_BRANCHES = new Set(["main", "master", "(detached)"]);
 // On these, work goes straight to the remote: commit and push instead of a PR.
 const PUSHED_DIRECTLY_BRANCHES = new Set(["main", "master"]);
 // A step's state lives with the PR on a branch of its own, else with the session's folder.
 const stepKey = (session) => session.prKey ?? session.key;
-const FAILED_CHECK_VERDICTS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
-const PENDING_CHECK_VERDICTS = new Set(["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"]);
 const CI_LOG_LINES_PER_RUN = 80;
 const CLEAN_CONFIRM_MS = 4000;
 // hc send pauses about a second before pasting; longer means it holds for a draft typed in the session.
@@ -127,25 +157,8 @@ const DRAFT_HOLD_HINT_MS = 2000;
 const SPACE_CLOSE_WAIT = 10000;
 const ICONS = "mods/gh-issues/icons";
 
-function failedChecksOf(pr) {
-  return (pr?.statusCheckRollup ?? []).flatMap((check) => {
-    const isStatusContext = check.__typename === "StatusContext";
-    const verdict = isStatusContext ? check.state : check.status === "COMPLETED" ? check.conclusion : check.status;
-    if (!FAILED_CHECK_VERDICTS.has(verdict)) return [];
-    return [{ name: isStatusContext ? check.context : check.workflowName ? `${check.workflowName} · ${check.name}` : check.name, url: isStatusContext ? check.targetUrl : check.detailsUrl }];
-  });
-}
-
-function checksOutcome(pr) {
-  const checks = pr?.statusCheckRollup ?? [];
-  if (!checks.length) return "none";
-  if (failedChecksOf(pr).length) return "failure";
-  const isPending = (check) => {
-    const verdict = check.__typename === "StatusContext" ? check.state : check.status === "COMPLETED" ? check.conclusion : check.status;
-    return !verdict || PENDING_CHECK_VERDICTS.has(verdict);
-  };
-  return checks.some(isPending) ? "pending" : "success";
-}
+const failedChecksOf = (pr) => (pr?.checks ?? []).filter((check) => check.outcome === "failure");
+const checksOutcome = (pr) => checksSummary(pr?.checks ?? []);
 
 function pullRequestLook(pr, t) {
   if (pr.state === "MERGED") return { icon: `${ICONS}/pr-merged.svg`, color: t.ansi5, label: "fusionnée" };
@@ -160,9 +173,6 @@ const CHECKS_LOOK = {
   pending: { glyph: "●", label: "CI en cours", tone: "working" },
 };
 
-// "build\tRun tests\t2026-11-25T10:00:00.1234567Z error: ..." -> "error: ..."
-const ciLogText = (line) => line.split("\t").slice(2).join("\t").replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "");
-const actionsRunIds = (checks) => [...new Set(checks.map((c) => /\/actions\/runs\/(\d+)/.exec(c.url ?? "")?.[1]).filter(Boolean))];
 const isInside = (folder, root) => Boolean(folder) && (folder === root || folder.startsWith(`${root}/`));
 // The app's own opener on macOS and Windows; under Linux it may run inside WSL, where
 // xdg-open has nothing to hand the URL to, so Windows' browser gets it instead.
@@ -256,29 +266,34 @@ function agentIcon(program, size, color, bot = false) {
   return program.tint ? svg(program.icon).size(size).flex_none().text_color(color) : image(program.icon).w(size).h(size).flex_none();
 }
 
-// Workspaces group the spaces (work, personal…). benni-settings owns the list and the switch;
-// this list reads them and records where a dropped space goes. Mods can't share modules, so
-// this reader repeats benni-settings' own: same key, same rules.
-const WORKSPACES_KEY = "benni.workspaces";
-const DEFAULT_WORKSPACE = { id: "default", name: "Default" };
+// Workspaces group each machine's spaces (work, personal…), kept in that machine's own benni/workspaces.json
+// (see workspaces-store.js). benni-settings edits the list and the switch; this list reads them, records
+// where a dropped space goes, and reads every machine's file again now and then (another client may edit it).
 // A space made from a workspace's "+" joins it if it shows up within this long.
 const NEW_SPACE_WAIT = 10000;
+const WORKSPACES_RELOAD = 20000;
 
-function readWorkspaces() {
-  const stored = shared(WORKSPACES_KEY) ?? {};
-  const list = Array.isArray(stored.list) ? stored.list.filter((w) => w?.id && typeof w.name === "string") : [];
-  if (!list.some((w) => w.id === DEFAULT_WORKSPACE.id)) list.unshift({ ...DEFAULT_WORKSPACE });
-  const of = stored.of && typeof stored.of === "object" && !Array.isArray(stored.of) ? stored.of : {};
-  return { enabled: stored.enabled === true, list, of };
+const workspaceDropKey = (machine, workspaceId) => `ws:${machineKey(machine)}:${workspaceId}`;
+// The settings open on the workspaces of the machine whose tab was right-clicked (benni-settings reads this key).
+// The Routines screen covers the work column: a session or space picked here closes it, even the one already focused.
+const showPane = (pane) => { run("benni-routines.close"); run("pane.focus", { pane }); };
+const showSpace = (id) => { run("benni-routines.close"); run("space.select", { id }); };
+
+const SETTINGS_MACHINE_KEY = "benni.settings.machine";
+const openSettings = (machine) => {
+  setShared(SETTINGS_MACHINE_KEY, machineKey(machine));
+  openOverlay({ mod: "benni-settings", kind: "dialog", width: 680, height: 460 });
+};
+
+// localStorage workspaces.selected: { machineKey: workspaceId }; a plain id is this computer's (before machines had their own).
+function readSelectedWorkspaces() {
+  const stored = localStorage.getItem("workspaces.selected");
+  try {
+    const parsed = JSON.parse(stored ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch {}
+  return stored ? { "": stored } : {};
 }
-
-function workspaceOfSpace(store, spaceId) {
-  const id = store.of[spaceId];
-  return store.list.some((w) => w.id === id) ? id : DEFAULT_WORKSPACE.id;
-}
-
-const workspaceDropKey = (workspaceId) => `ws:${workspaceId}`;
-const openSettings = () => openOverlay({ mod: "benni-settings", kind: "dialog", width: 680, height: 460 });
 
 export default class Spaces extends View {
   init(_props, cx) {
@@ -292,9 +307,10 @@ export default class Spaces extends View {
     this.watching = new Map(); // local repos' pending folder watches
     this.bots = {}; // where() of a Claude session -> its folder holds bot.json
     this.botChecked = {}; // where() -> when bot.json was last looked for
-    this.issues = {}; // where() + "#" + number -> { title, url }, or null when gh couldn't say
+    this.issues = {}; // where() + "#" + number -> { title, url, tracker }, or null when the tracker couldn't say
+    this.forges = {}; // [machine, main checkout] -> its tracker (GitHub or Azure DevOps), as a promise
     this.sessionGit = {}; // [machine, folder] of a working session -> { name, branch, linked, at }
-    this.pullRequests = {}; // pullRequestKey() -> { pr: the branch's PR or null, at, loading }
+    this.pullRequests = {}; // pullRequestKey() -> { pr: the branch's PR or null, tracker, at, loading }
     this.lifecycle = {}; // pullRequestKey() -> { busy: the running step's label, error, sentForHead, confirmCleanUntil }
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
@@ -312,14 +328,22 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     try { this.foldedSpaces = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { this.foldedSpaces = new Set(); }
-    this.selectedWorkspace = localStorage.getItem("workspaces.selected") ?? DEFAULT_WORKSPACE.id; // the tab whose spaces the list shows
+    this.selectedWorkspaces = readSelectedWorkspaces(); // machineKey -> the tab whose spaces the list shows
     this.followedActiveSpace = null; // the active space the selected tab last followed
     this.newSpaceWorkspace = null; // { id, at, known }: the workspace a space being made from the sidebar joins
     this.lastRows = []; // the rows last drawn, with their workspace: a dropped space takes its worktrees along
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
+    this.syncingWorkspaces = new Set(); // machineKeys whose file is being read
+    this.workspacesReady = {}; // machineKey -> its layout was ready at the last reload
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
+    if (!checking()) {
+      this.reloadWorkspaces(cx);
+      cx.timer.every(WORKSPACES_RELOAD, (cx) => this.reloadWorkspaces(cx));
+      // A machine that comes back is read at once, not at the next reload.
+      cx.timer.every(1000, (cx) => this.reloadReturningMachines(cx));
+    }
     cx.timer.every(30000, cx => cx.notify());
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
@@ -352,7 +376,7 @@ export default class Spaces extends View {
     const now = Date.now();
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
-    this.placeNewSpace(now, sp);
+    this.placeNewSpace(now, sp, cx);
     const ps = panes();
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
@@ -441,111 +465,208 @@ export default class Spaces extends View {
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
+  foldRoutinesSpaceOnce() {
+    // localStorage routines.folded: the Routines space ids already folded once (an older plain id counts as one).
+    let done;
+    try { done = JSON.parse(localStorage.getItem("routines.folded") ?? "[]"); } catch { done = [localStorage.getItem("routines.folded")]; }
+    if (!Array.isArray(done)) done = [String(done)];
+    const shown = new Set(spaces().map((s) => s.id));
+    const fresh = [...routinesSpaceIds()].filter((id) => shown.has(id) && !done.includes(id));
+    if (!fresh.length) return;
+    localStorage.setItem("routines.folded", JSON.stringify([...done.filter((id) => shown.has(id)), ...fresh]));
+    for (const id of fresh) this.foldedSpaces.add(id);
+    this.saveFoldedSpaces();
+  }
+
   saveFoldedSpaces() {
     const ids = new Set(spaces().map((s) => s.id));
     for (const id of this.foldedSpaces) if (!ids.has(id)) this.foldedSpaces.delete(id);
     localStorage.setItem("spaces.folded", JSON.stringify([...this.foldedSpaces]));
   }
 
-  // A space and the worktrees drawn under it move to `workspaceId` together.
-  moveToWorkspace(spaceId, workspaceId) {
-    const store = readWorkspaces();
+  // Every machine known here: this computer, those in `hc machine ls`, and those with spaces.
+  knownMachines() {
+    const names = new Set([...this.machines.map((m) => m.name), ...machines().map((m) => m.name).filter(Boolean)]);
+    return [null, ...[...names].sort()];
+  }
+
+  reloadWorkspaces(cx) {
+    for (const machine of this.knownMachines()) this.syncWorkspacesOf(machine, cx);
+  }
+
+  reloadReturningMachines(cx) {
+    for (const m of machines()) {
+      const ready = m.layout === "ready";
+      if (ready && this.workspacesReady[machineKey(m.name)] === false) this.syncWorkspacesOf(m.name, cx);
+      this.workspacesReady[machineKey(m.name)] = ready;
+    }
+  }
+
+  syncWorkspacesOf(machine, cx) {
+    const key = machineKey(machine);
+    if (this.syncingWorkspaces.has(key)) return;
+    this.syncingWorkspaces.add(key);
+    cx.spawn(async () => {
+      try { await syncWorkspaces(machine); } finally { this.syncingWorkspaces.delete(key); }
+    });
+  }
+
+  // A space and the worktrees drawn under it move to `workspaceId` of their machine together.
+  moveToWorkspace(spaceId, workspaceId, cx) {
+    const machine = spaces().find((s) => s.id === spaceId)?.machine ?? null;
     const at = this.lastRows.findIndex((r) => r.w.id === spaceId);
     const ids = [spaceId];
     if (at >= 0 && !this.lastRows[at].tree) for (const r of this.lastRows.slice(at + 1)) {
       if (!r.tree) break;
       ids.push(r.w.id);
     }
-    if (ids.every((id) => workspaceOfSpace(store, id) === workspaceId)) return;
-    for (const id of ids) {
-      if (workspaceId === DEFAULT_WORKSPACE.id) delete store.of[id];
-      else store.of[id] = workspaceId;
-    }
-    setShared(WORKSPACES_KEY, store);
+    if (ids.every((id) => workspaceOfSpace(readWorkspaces(machine), id) === workspaceId)) return;
+    cx.spawn(async () => {
+      try {
+        await changeWorkspaces(machine, (store) => {
+          for (const id of ids) {
+            if (workspaceId === DEFAULT_WORKSPACE.id) delete store.of[id];
+            else store.of[id] = workspaceId;
+          }
+        });
+      } catch (error) {
+        notify({ title: "Workspace non enregistré", body: `${machine ?? "Cet ordinateur"} : ${error?.message ?? error}`, level: "error" });
+      }
+    });
   }
 
-  newSpaceIn(workspaceId) {
-    this.newSpaceWorkspace = { id: workspaceId, at: Date.now(), known: new Set(spaces().map((s) => s.id)) };
-    run("space.new");
+  newSpaceIn(machine, workspaceId) {
+    this.newSpaceWorkspace = { machine, id: workspaceId, at: Date.now(), known: new Set(spaces().map((s) => s.id)) };
+    run("space.new", { machine: machine ?? "" });
   }
 
-  placeNewSpace(now, sp) {
+  placeNewSpace(now, sp, cx) {
     const pending = this.newSpaceWorkspace;
     if (!pending) return;
     if (now - pending.at > NEW_SPACE_WAIT) { this.newSpaceWorkspace = null; return; }
-    const made = sp.find((s) => !pending.known.has(s.id));
+    const made = sp.find((s) => !pending.known.has(s.id) && (s.machine ?? null) === pending.machine);
     if (!made) return;
     this.newSpaceWorkspace = null;
-    this.moveToWorkspace(made.id, pending.id);
+    this.moveToWorkspace(made.id, pending.id, cx);
   }
 
-  selectWorkspace(id, cx) {
-    this.selectedWorkspace = id;
-    localStorage.setItem("workspaces.selected", id);
+  // The new space joins the selected tab of its machine when that machine uses workspaces.
+  newSpaceOn(machine) {
+    if (readWorkspaces(machine).enabled) this.newSpaceIn(machine, this.shownWorkspace(machine));
+    else run("space.new", { machine: machine ?? "" });
+  }
+
+  selectWorkspace(machine, id, cx) {
+    this.selectedWorkspaces[machineKey(machine)] = id;
+    localStorage.setItem("workspaces.selected", JSON.stringify(this.selectedWorkspaces));
     cx?.notify();
   }
 
-  // The selected tab follows the active space when another one becomes active, from anywhere.
-  shownWorkspace(store, rows) {
+  // When another space becomes active, from anywhere, its machine's selected tab follows it.
+  followActiveSpace(rows) {
     const active = rows.find((r) => r.w.active);
-    if (active && active.w.id !== this.followedActiveSpace) {
-      this.followedActiveSpace = active.w.id;
-      if (active.ws !== this.selectedWorkspace) this.selectWorkspace(active.ws);
-    }
-    if (!store.list.some((w) => w.id === this.selectedWorkspace)) this.selectedWorkspace = DEFAULT_WORKSPACE.id;
-    return this.selectedWorkspace;
+    if (!active || active.w.id === this.followedActiveSpace) return;
+    this.followedActiveSpace = active.w.id;
+    const machine = active.w.machine ?? null;
+    if (active.ws !== this.selectedWorkspaces[machineKey(machine)]) this.selectWorkspace(machine, active.ws);
   }
 
-  // A workspace tab or its empty slot takes a dragged space.
-  workspaceDropTarget(el, ws) {
-    const key = workspaceDropKey(ws.id);
+  shownWorkspace(machine) {
+    const selected = this.selectedWorkspaces[machineKey(machine)];
+    return readWorkspaces(machine).list.some((w) => w.id === selected) ? selected : DEFAULT_WORKSPACE.id;
+  }
+
+  // A workspace tab or its empty slot takes a dragged space of the same machine.
+  workspaceDropTarget(el, machine, ws) {
+    const key = workspaceDropKey(machine, ws.id);
+    const takes = () => (spaces().find((s) => s.id === this.pressed)?.machine ?? null) === machine;
     return el
       .on_mouse_move((_e, cx) => {
-        if (this.pressed !== null && this.over !== key) { this.over = key; cx.notify(); }
+        const over = takes() ? key : null;
+        if (this.pressed !== null && this.over !== over) { this.over = over; cx.notify(); }
       })
       .on_mouse_up("left", (_e, cx) => {
         const from = this.pressed;
+        const dropped = this.over === key;
         this.pressed = null;
         this.over = null;
-        if (from !== null) this.moveToWorkspace(from, ws.id);
+        if (from !== null && dropped) this.moveToWorkspace(from, ws.id, cx);
         cx.notify();
       });
   }
 
-  workspaceTab(ws, rows, selected, t, collapsed) {
-    const dropping = this.pressed !== null && this.over === workspaceDropKey(ws.id);
+  workspaceTab(machine, ws, rows, selected, t, collapsed) {
+    const dropping = this.pressed !== null && this.over === workspaceDropKey(machine, ws.id);
     const holdsActiveSpace = rows.some((r) => r.w.active);
-    const tab = h_flex().id(`workspace-${ws.id}`).flex_none().items_center().rounded(6).cursor_pointer()
+    const tab = h_flex().id(`workspace-${machineKey(machine)}-${ws.id}`).flex_none().items_center().rounded(6).cursor_pointer()
       .when(dropping, (el) => el.bg(t.accent + "26"))
       .when(!dropping && selected, (el) => el.bg(t.selected))
       .when(!dropping && !selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click((_e, cx) => this.selectWorkspace(ws.id, cx))
-      .on_mouse_down("right", openSettings)
+      .on_click((_e, cx) => this.selectWorkspace(machine, ws.id, cx))
+      .on_mouse_down("right", () => openSettings(machine))
       .tooltip(`${ws.name} · ${rows.length} space${rows.length > 1 ? "s" : ""}`);
     if (collapsed) {
-      return railCell(this.workspaceDropTarget(tab, ws).w(RAIL_CELL).h(22).justify_center()
+      return railCell(this.workspaceDropTarget(tab, machine, ws).w(RAIL_CELL).h(22).justify_center()
         .text_size(10).font_bold().text_color(selected ? t.foreground : t.dim).child([...ws.name].slice(0, 2).join("").toUpperCase()));
     }
-    return this.workspaceDropTarget(tab, ws).h(24).px(8).gap(5)
+    return this.workspaceDropTarget(tab, machine, ws).h(24).px(8).gap(5)
       .text_size(11.5).font_semibold().text_color(selected ? t.foreground : t.muted)
       .child(ws.name)
       .child(div().text_size(10.5).text_color(t.dim).child(String(rows.length)))
       .when(holdsActiveSpace && !selected, (el) => el.child(div().size(5).rounded_full().flex_none().bg(t.accent)));
   }
 
-  workspaceTabs(t, collapsed) {
-    const store = readWorkspaces();
-    const shown = this.shownWorkspace(store, this.lastRows);
-    const tabs = store.list.map((ws) => this.workspaceTab(ws, this.lastRows.filter((r) => r.ws === ws.id), ws.id === shown, t, collapsed));
+  // One machine's workspace tabs; `rows` are its rows, with their workspace.
+  workspaceTabs(machine, rows, t, collapsed) {
+    const store = readWorkspaces(machine);
+    const shown = this.shownWorkspace(machine);
+    const tabs = store.list.map((ws) => this.workspaceTab(machine, ws, rows.filter((r) => r.ws === ws.id), ws.id === shown, t, collapsed));
     if (collapsed) return v_flex().flex_none().gap(2).pb(6).children(tabs);
-    return h_flex().id("workspace-tabs").flex_none().h(32).px(8).gap(2).items_center().overflow_x_scroll().children(tabs);
+    return h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_none().h(32).px(8).gap(2).items_center().overflow_x_scroll().children(tabs);
   }
 
-  emptyWorkspace(ws, t, collapsed) {
+  // One machine's routines, above its workspace tabs: nothing when it has none (or in the rail).
+  routinesSection(machine, t, { maxHeight = null } = {}) {
+    const store = routinesStoreOf(machine);
+    const routines = store?.routines ?? [];
+    if (!routines.length) return null;
+    const key = machineKey(machine) || "local";
+    const nextRuns = nextRunsOf(machine);
+    const running = new Set((store.runs ?? []).filter((r) => r.status === "running").map((r) => r.routine));
+    const rows = routines.map((routine) => {
+      const isRunning = running.has(routine.id);
+      const next = nextRuns[routine.id];
+      const status = isRunning ? div().text_color(t.working).child("en cours")
+        : !routine.enabled ? div().child("désactivée")
+        : next ? div().child(nextRunText(next)) : div().child("—");
+      return h_flex().id(`routine-row-${key}-${routine.id}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
+        .cursor_pointer().hover((s) => s.bg(t.hover))
+        .tooltip(routine.description ? `${routine.name} · ${routine.description}` : routine.name)
+        .on_click(() => openRoutinesScreen(machine, routine.id))
+        .child(isRunning
+          ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)
+          : svg("mods/workspace-chrome/clock.svg").size(12).flex_none().text_color(routine.enabled ? t.muted : t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
+        .child(status.flex_none().text_size(11).text_color(isRunning ? t.working : t.dim));
+    });
+    const list = v_flex().id(`routines-list-${key}`).flex_none().gap(1)
+      .when(maxHeight !== null, (el) => el.max_h(maxHeight).overflow_y_scrollbar())
+      .children(rows);
+    return v_flex().id(`routines-${key}`).flex_none().pb(12)
+      .child(h_flex().id(`routines-title-${key}`).h(24).flex_none().px(8).gap(6).items_center().rounded(6)
+        .text_size(11).font_medium().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .tooltip(`Ouvrir les routines de ${machine ?? "cet ordinateur"}`)
+        .on_click(() => openRoutinesScreen(machine))
+        .child("Routines")
+        .child(div().px(5).h(15).rounded(4).bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).flex().items_center().child(String(routines.length))))
+      .child(list);
+  }
+
+  emptyWorkspace(machine, ws, t, collapsed) {
     if (collapsed) return div().h(2).flex_none();
-    const dropping = this.pressed !== null && this.over === workspaceDropKey(ws.id);
-    return this.workspaceDropTarget(h_flex().id(`workspace-empty-${ws.id}`).h(28).mx(4).flex_none().items_center().justify_center()
-      .rounded(7).border_1().border_color(dropping ? t.accent : t.border).text_size(11.5).text_color(t.dim), ws)
+    const dropping = this.pressed !== null && this.over === workspaceDropKey(machine, ws.id);
+    return this.workspaceDropTarget(h_flex().id(`workspace-empty-${machineKey(machine)}-${ws.id}`).h(28).mx(4).flex_none().items_center().justify_center()
+      .rounded(7).border_1().border_color(dropping ? t.accent : t.border).text_size(11.5).text_color(t.dim), machine, ws)
       .child(this.pressed !== null ? "Déposer ici" : "Glisse un space ici");
   }
 
@@ -658,7 +779,7 @@ export default class Spaces extends View {
       .cursor_pointer()
       .when(a.focused, (el) => el.bg(t.selected))
       .when(!a.focused, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_click(() => showPane(a.pane))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_color(quiet ? t.muted : t.foreground).child(a.sessionName))
       .when(Boolean(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(Date.now() - since))))
@@ -679,7 +800,7 @@ export default class Spaces extends View {
 
   // A carded session's own folder (often a worktree its space doesn't point at): its git, then its ticket.
   lookAtCardedSessions(now, sp, ps, cx) {
-    const carded = agents().filter((a) => CARDED_STATUSES.includes(a.status) || this.restedRecently(a, now));
+    const carded = agents().filter((a) => a.status === "blocked" || ((CARDED_STATUSES.includes(a.status) || this.restedRecently(a, now)) && !isRoutineSession(a)));
     const keys = new Set();
     const prKeys = new Set();
     for (const a of carded) {
@@ -713,13 +834,22 @@ export default class Spaces extends View {
       if (!issueKey || !main || issueKey in this.issues) continue;
       this.issues[issueKey] = null;
       cx.spawn(async (cx) => {
-        const r = await exec("sh", ["-c", WITH_FOLDER_ENV, "sh", "gh", "api", `repos/{owner}/{repo}/issues/${issue}`, "--jq", "{title, url: .html_url}"], { cwd: main, on: machine, timeout: 30000 });
-        try { if (r.code === 0) this.issues[issueKey] = JSON.parse(r.stdout); } catch {}
+        try {
+          const forge = await this.forgeFor(machine, main);
+          this.issues[issueKey] = { ...await forge.readIssue(issue), tracker: forge.name };
+        } catch {}
         cx.notify();
       });
     }
     for (const k of Object.keys(this.sessionGit)) if (!keys.has(k)) delete this.sessionGit[k];
     for (const k of Object.keys(this.pullRequests)) if (!prKeys.has(k)) delete this.pullRequests[k];
+  }
+
+  // A failed detection is not kept: the next look tries again.
+  forgeFor(machine, main) {
+    const key = JSON.stringify([machine, main]);
+    if (!this.forges[key]) this.forges[key] = forgeOf(main, machine).catch((error) => { delete this.forges[key]; throw error; });
+    return this.forges[key];
   }
 
   // [machine, main checkout, branch] of a session on a branch of its own, once its git is read.
@@ -741,9 +871,10 @@ export default class Spaces extends View {
     const [machine, main, branch] = JSON.parse(prKey);
     const before = this.pullRequests[prKey];
     try {
-      const json = await runWithFolderEnv(["gh", "pr", "list", "--state", "all", "--head", branch, "--limit", "1", "--json", PR_FIELDS], main, machine, 30000);
-      const pr = JSON.parse(json)[0] ?? null;
-      this.pullRequests[prKey] = { ...before, pr, answered: true, at: Date.now(), loading: false };
+      const forge = await this.forgeFor(machine, main);
+      const found = await forge.readPullRequest(branch);
+      const pr = found ? { ...found, tracker: forge.name } : null;
+      this.pullRequests[prKey] = { ...before, pr, tracker: forge.name, answered: true, at: Date.now(), loading: false };
       if (before?.at && a) this.announcePullRequestChange(before.pr, pr, a);
     } catch {
       this.pullRequests[prKey] = { ...before, at: Date.now(), loading: false };
@@ -820,7 +951,7 @@ export default class Spaces extends View {
     }, cx);
   }
 
-  // Pushes the branch and opens its PR: the ticket's title (else the last commit's), "Closes #N", the commits.
+  // Pushes the branch and opens its PR: the ticket's title (else the last commit's), linked to the ticket, the commits.
   openPullRequest(prKey, session, ticket, cx) {
     const [machine, main, branch] = JSON.parse(prKey);
     this.runLifecycleStep(prKey, "Ouverture…", async (cx) => {
@@ -828,8 +959,8 @@ export default class Spaces extends View {
       const lastSubject = (await runGit(["log", "-1", "--format=%s", branch], main, machine)).out;
       const commits = (await runGit(["log", "--reverse", "--format=- %s", `origin/HEAD..${branch}`], main, machine)).out;
       const title = ticket?.title || lastSubject || branch;
-      const body = [session.issue ? `Closes #${session.issue}` : null, commits].filter(Boolean).join("\n\n");
-      await runWithFolderEnv(["gh", "pr", "create", "--head", branch, "--title", title, "--body", body], main, machine);
+      const forge = await this.forgeFor(machine, main);
+      await forge.createPullRequest({ branch, title, issueNumber: session.issue, commits });
       await this.readPullRequest(prKey, null, cx);
     }, cx);
   }
@@ -839,12 +970,8 @@ export default class Spaces extends View {
     const [machine, main] = JSON.parse(prKey);
     this.runLifecycleStep(prKey, "Lecture des logs…", async (cx) => {
       const failed = failedChecksOf(pr);
-      const logs = [];
-      for (const runId of actionsRunIds(failed)) {
-        const out = await runWithFolderEnv(["gh", "run", "view", runId, "--log-failed"], main, machine).catch(() => "");
-        const lines = out.split("\n").map(ciLogText).filter((l) => l.trim());
-        if (lines.length) logs.push(lines.slice(-CI_LOG_LINES_PER_RUN).join("\n"));
-      }
+      const forge = await this.forgeFor(machine, main);
+      const logs = await forge.readFailedCheckLogs(failed, CI_LOG_LINES_PER_RUN).catch(() => []);
       const checkList = failed.map((c) => `- ${c.name}${c.url ? ` : ${c.url}` : ""}`).join("\n");
       const message = [
         `La CI de la PR #${pr.number} échoue. Trouve la cause, corrige, commite et pousse sur cette branche.`,
@@ -909,6 +1036,7 @@ export default class Spaces extends View {
   }
 
   spaceMark(spaceId, name, size) {
+    if (isRoutinesSpace(spaceId)) return routinesMark(size, theme());
     const color = (shared("space.colors") ?? {})[spaceId] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? theme()[color]);
     return h_flex().size(size).flex_none().rounded(4).bg(fill).items_center().justify_center()
@@ -940,18 +1068,18 @@ export default class Spaces extends View {
       .bg(tint + (a.focused ? "22" : "0d"))
       .cursor_pointer()
       .hover((s) => s.bg(tint + "1c"))
-      .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_click(() => showPane(a.pane))
       .child(h_flex().gap(SESSION_GAP).items_center()
         .child(this.spaceMark(a.space, a.space_name, 16))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(a.sessionName))
         .when(Boolean(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(Date.now() - since))))
         .child(this.agentStatus(t, a.status)))
       .when(Boolean(reason) && reason !== a.sessionName, (el) => el.child(div().pl(detailIndent).truncate().text_size(11.5).text_color(tint).child(reason)))
-      .when(Boolean(issue), (el) => el.child(h_flex().id(`card-issue-${a.address}`).pl(detailIndent).gap(5).items_center().text_size(11.5)
-        .when(Boolean(ticket?.url), (row) => row.tooltip("Ouvrir le ticket sur GitHub")
-          .on_click((_e, cx) => { cx.stop_propagation(); openUrl(ticket.url, cx); }))
+      .when(Boolean(issue), (el) => el.child(h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
         .child(svg("mods/gh-issues/icons/issue.svg").size(12).flex_none().text_color(t.ansi2))
-        .child(div().flex_none().font_semibold().text_color(t.ansi2).child(`#${issue}`))
+        .child(div().id(`card-issue-${a.address}`).flex_none().font_semibold().text_color(t.ansi2).child(`#${issue}`)
+          .when(Boolean(ticket?.url), (link) => link.cursor_pointer().hover((s) => s.underline()).tooltip(`Ouvrir le ticket sur ${ticket.tracker ?? "GitHub"}`)
+            .on_click((_e, cx) => { cx.stop_propagation(); openUrl(ticket.url, cx); })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(ticket?.title ?? ""))))
       .when(Boolean(pr), (el) => el.child(this.pullRequestLine(a, pr, t, detailIndent)))
       .when(Boolean(nextStep), (el) => el.child(nextStep))
@@ -964,15 +1092,15 @@ export default class Spaces extends View {
         .when(Boolean(g?.linked), (el) => el.child(div().flex_none().px(4).h(14).rounded(3).border_1().border_color(t.dim + "66").text_size(10).text_color(t.muted).flex().items_center().child("worktree"))));
   }
 
-  // "#12 ✗ ouverte · CI en échec": a click opens the PR.
+  // "#12 ✗ ouverte · CI en échec": a click on the number opens the PR.
   pullRequestLine(a, pr, t, detailIndent) {
     const look = pullRequestLook(pr, t);
     const checks = pr.state === "OPEN" ? CHECKS_LOOK[checksOutcome(pr)] : null;
-    return h_flex().id(`card-pr-${a.address}`).pl(detailIndent).gap(5).items_center().text_size(11.5)
-      .tooltip("Ouvrir la PR sur GitHub")
-      .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); })
+    return h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
       .child(svg(look.icon).size(12).flex_none().text_color(look.color))
-      .child(div().flex_none().font_semibold().text_color(look.color).child(`#${pr.number}`))
+      .child(div().id(`card-pr-${a.address}`).flex_none().font_semibold().text_color(look.color).child(`#${pr.number}`)
+        .cursor_pointer().hover((s) => s.underline()).tooltip(`Ouvrir la PR sur ${pr.tracker ?? "GitHub"}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); }))
       .when(Boolean(checks), (el) => el.child(checks === CHECKS_LOOK.pending
         ? div().flex_none().text_color(t.working).frames(["◐", "◓", "◑", "◒"], 160)
         : div().flex_none().text_color(t[checks.tone]).child(checks.glyph)))
@@ -1008,7 +1136,7 @@ export default class Spaces extends View {
     const known = prKey ? this.pullRequests[prKey] : null;
     if (!known?.answered) return null;
     if (!pr && sg?.commitsAhead > 0) {
-      return button("open-pr", "Ouvrir la PR", t.accent, `Pousse ${sg.branch} et ouvre sa PR${session.issue ? ` (Closes #${session.issue})` : ""}`,
+      return button("open-pr", "Ouvrir la PR", t.accent, `Pousse ${sg.branch} et ouvre sa PR${!session.issue ? "" : known.tracker === "Azure DevOps" ? `, liée au work item #${session.issue}` : ` (Closes #${session.issue})`}`,
         (cx) => this.openPullRequest(prKey, session, ticket, cx));
     }
     if (pr?.state === "OPEN" && checksOutcome(pr) === "failure") {
@@ -1050,7 +1178,7 @@ export default class Spaces extends View {
       .cursor_pointer()
       .hover((s) => s.bg(tint + "1c"))
       .tooltip(label)
-      .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_click(() => showPane(a.pane))
       .child(this.spaceMark(a.space, a.space_name, RAIL_SESSION_AVATAR))
       .child(div().absolute().right(0).bottom(0).rounded(5).bg(t.chrome).p(1).child(this.agentStatus(t, a.status))));
   }
@@ -1093,7 +1221,7 @@ export default class Spaces extends View {
       .cursor_pointer()
       .when(p.focused, (el) => el.bg(t.selected))
       .when(!p.focused, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => run("pane.focus", { pane: p.pane }))
+      .on_click(() => showPane(p.pane))
       .child(pic)
       .child(div().flex_1().min_w(0).truncate().text_color(p.focused || busy ? t.foreground : t.muted).child(name))
       .when(folder !== name, (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(folder)));
@@ -1218,7 +1346,9 @@ export default class Spaces extends View {
     const sp = spaces(), ps = panes();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    // The Routines space never nests under a repo, even when its first tab runs in one of its worktrees.
+    const routinesSpaces = routinesSpaceIds();
+    const list = sp.map((w, i) => ({ w, i, g: routinesSpaces.has(w.id) ? null : this.git[where(w, ps)] ?? null }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];
@@ -1231,6 +1361,15 @@ export default class Spaces extends View {
       const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
       kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
     }
+    // Last of its machine's spaces: space.move can't take it past another machine's block.
+    for (const id of routinesSpaces) {
+      const routinesAt = out.findIndex((r) => r.w.id === id);
+      if (routinesAt < 0) continue;
+      const [routines] = out.splice(routinesAt, 1);
+      const sameMachine = (r) => (r.w.machine ?? null) === (routines.w.machine ?? null);
+      out.splice(out.findLastIndex(sameMachine) + 1, 0, routines);
+    }
+    this.foldRoutinesSpaceOnce();
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -1253,23 +1392,33 @@ export default class Spaces extends View {
     return out.filter(r => this.shown.has(r.w.id));
   }
 
-  // With workspaces on, the list shows the selected tab's spaces only.
+  // Machines other than this computer that the list shows: with spaces, in `hc machine ls`, or being reconnected.
+  remoteMachines(rows) {
+    return [...new Set([...rows.map((r) => r.w.machine).filter(Boolean), ...this.machines.map((m) => m.name), ...Object.keys(this.reconnecting)])].sort();
+  }
+
+  // Machine, then its workspace tabs (in their order, when it uses them), then the list's order.
+  // A machine using workspaces shows the selected tab's spaces only.
   grouped(t, collapsed) {
     const rows = this.ordered();
-    const store = readWorkspaces();
-    const workspaces = store.enabled ? store.list : null;
     // A worktree drawn under its main checkout stays in that checkout's workspace.
     let main = null;
     for (const r of rows) {
       if (!r.tree) main = r;
-      r.ws = r.tree && main ? main.ws : workspaceOfSpace(store, r.w.id);
+      r.ws = r.tree && main ? main.ws : workspaceOfSpace(readWorkspaces(r.w.machine), r.w.id);
     }
     this.lastRows = rows;
-    const rowsOf = (ws) => rows.filter((r) => r.ws === ws.id);
-    const shownRows = workspaces ? workspaces.flatMap(rowsOf) : rows;
+    this.followActiveSpace(rows);
+    const machineNames = [null, ...this.remoteMachines(rows)];
+    const rowsOfMachine = (m) => rows.filter((r) => (r.w.machine ?? null) === m);
+    const inTabOrder = (m) => {
+      const mine = rowsOfMachine(m);
+      const store = readWorkspaces(m);
+      return store.enabled ? store.list.flatMap((ws) => mine.filter((r) => r.ws === ws.id)) : mine;
+    };
     const bySpace = collapsed ? new Map() : this.agentsBySpace();
     const terminalsBySpace = collapsed ? new Map() : this.terminalsBySpace();
-    setAgentOrder(shownRows.flatMap((r) => (bySpace.get(r.w.id) ?? []).map((a) => a.address)));
+    setAgentOrder(machineNames.flatMap(inTabOrder).flatMap((r) => (bySpace.get(r.w.id) ?? []).map((a) => a.address)));
     const sessionsOf = (r) => bySpace.get(r.w.id) ?? [];
     const drawSpace = (r) => (collapsed ? this.compact(r, t) : this.row(r, t, sessionsOf(r)));
     const shownAgents = (r) => (this.foldedSpaces.has(r.w.id) ? [] : sessionsOf(r));
@@ -1281,35 +1430,38 @@ export default class Spaces extends View {
     ]);
     const rowsUnder = (r) => shownAgents(r).length + shownTerminals(r).length;
     const childIndexOf = (list, found) => found < 0 ? -1 : list.slice(0, found).reduce((n, r) => n + 1 + rowsUnder(r), 0);
-    const draw = { drawAll, childIndexOf };
-    if (!workspaces) return this.machineItems(rows, t, collapsed, draw, true);
-    const shown = workspaces.find((ws) => ws.id === this.shownWorkspace(store, rows));
-    // Machines without spaces yet are offered in the default workspace only.
-    const section = this.machineItems(rowsOf(shown), t, collapsed, draw, shown.id === DEFAULT_WORKSPACE.id);
-    return section.length ? section : [this.emptyWorkspace(shown, t, collapsed)];
+    // One machine's spaces: all of them, or its selected tab's (else that tab's empty slot).
+    const section = (m) => {
+      const mine = rowsOfMachine(m);
+      const store = readWorkspaces(m);
+      if (!store.enabled || !mine.length) return { shown: mine, items: drawAll(mine) };
+      const ws = store.list.find((w) => w.id === this.shownWorkspace(m));
+      const shown = mine.filter((r) => r.ws === ws.id);
+      return { shown, items: shown.length ? drawAll(shown) : [this.emptyWorkspace(m, ws, t, collapsed)] };
+    };
+    return this.machineItems(machineNames, rowsOfMachine, section, t, collapsed, childIndexOf);
   }
 
   // Sets this.activeAt to where the active space's row lands among the children this returns: the list
-  // scrolls by its direct children, and machine headers, login notes and loading rows count too.
-  machineItems(rows, t, collapsed, { drawAll, childIndexOf }, withIdleMachines) {
+  // scrolls by its direct children, and machine headers, login notes, workspace tabs and loading rows count too.
+  // With only this computer known there is no header, and render() draws its routines and tabs above the list.
+  machineItems(machineNames, rowsOfMachine, section, t, collapsed, childIndexOf) {
     this.activeAt = -1;
     let before = 0;
-    const idleMachines = withIdleMachines ? [...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)] : [];
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...idleMachines])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    if (!remote.length) {
-      if (loading(null) && !rows.length) return [loadingRow(null)];
-      this.activeAt = childIndexOf(rows, rows.findIndex(r => r.w.active));
-      return drawAll(rows);
+    if (machineNames.length === 1) {
+      const { shown, items } = section(null);
+      if (loading(null) && !rowsOfMachine(null).length) return [loadingRow(null)];
+      this.activeAt = childIndexOf(shown, shown.findIndex(r => r.w.active));
+      return items;
     }
-    const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
+      const mine = rowsOfMachine(m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
@@ -1342,12 +1494,12 @@ export default class Spaces extends View {
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.newSpaceOn(m); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("space.new", { machine: m ?? "" }))
+        .on_click(() => this.newSpaceOn(m))
         .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
@@ -1362,9 +1514,14 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? drawAll(mine) : [loading(m) ? loadingRow(m) : cell(empty)])];
-      const first = folded ? -1 : childIndexOf(mine, mine.findIndex(r => r.w.active));
-      if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
+      const routinesSection = folded || collapsed ? null : this.routinesSection(m, t);
+      const routines = routinesSection ? [routinesSection] : [];
+      const tabs = !folded && readWorkspaces(m).enabled ? [this.workspaceTabs(m, mine, t, collapsed)] : [];
+      const { shown, items: spaceItems } = section(m);
+      const body = folded ? [] : mine.length ? spaceItems : [loading(m) ? loadingRow(m) : cell(empty)];
+      const items = [cell(head), ...guidance, ...routines, ...tabs, ...body];
+      const first = folded ? -1 : childIndexOf(shown, shown.findIndex(r => r.w.active));
+      if (first >= 0) this.activeAt = before + 1 + guidance.length + routines.length + tabs.length + first;
       before += items.length;
       return items;
     });
@@ -1461,10 +1618,8 @@ export default class Spaces extends View {
       })
       .on_mouse_move((_e, cx) => {
         const source = spaces().find(s => s.id === this.pressed);
-        const sourceWorkspace = this.lastRows.find(r => r.w.id === this.pressed)?.ws;
-        // space.move stays within a machine; changing workspace works across machines.
-        const takes = source && (sourceWorkspace !== ws || (source.machine ?? null) === (w.machine ?? null));
-        const over = takes ? w.id : null;
+        // space.move stays within a machine, and so do workspaces.
+        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
         if (this.pressed !== null && this.over !== over) {
           this.over = over;
           cx.notify();
@@ -1476,7 +1631,7 @@ export default class Spaces extends View {
         this.pressed = null;
         this.over = null;
         if (from !== null && over === w.id && from !== w.id) {
-          if (readWorkspaces().enabled) this.moveToWorkspace(from, ws);
+          if (readWorkspaces(w.machine ?? null).enabled) this.moveToWorkspace(from, ws, cx);
           const source = spaces().find(s => s.id === from);
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1 && (source?.machine ?? null) === (w.machine ?? null)) run("space.move", { id: from, index: index + 1 });
@@ -1489,7 +1644,8 @@ export default class Spaces extends View {
           .gap(tree ? SESSION_GAP : 9)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_ICON_INDENT).child(h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+          .when(!tree && isRoutinesSpace(w.id), el => el.child(routinesMark(18, t)))
+          .when(!tree && !isRoutinesSpace(w.id), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded && sessions.length > 0, (el) => el.child(this.sessionCounters(w, sessions, t)))
@@ -1508,7 +1664,7 @@ export default class Spaces extends View {
       .items_center()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => run("space.select", { id: w.id }))
+      .on_click(() => showSpace(w.id))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
@@ -1543,6 +1699,8 @@ export default class Spaces extends View {
     }
     if (changed) setShared("space.colors", kept);
     const list = this.grouped(t, collapsed);
+    const onlyThisComputer = this.remoteMachines(this.lastRows).length === 0;
+    const thisComputerRoutines = onlyThisComputer && !collapsed ? this.routinesSection(null, t, { maxHeight: ROUTINES_LIST_MAX_HEIGHT }) : null;
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
     if (active !== this.revealed || this.activeAt !== this.revealedAt) {
@@ -1551,9 +1709,9 @@ export default class Spaces extends View {
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
     const blocked = this.agentsWithStatus("blocked");
-    const working = this.agentsWithStatus("working");
+    const working = this.agentsWithStatus("working").filter((a) => !isRoutineSession(a));
     const now = Date.now();
-    const resting = this.agentsWithStatus(...RESTING_STATUSES).filter((a) => this.restedRecently(a, now));
+    const resting = this.agentsWithStatus(...RESTING_STATUSES).filter((a) => this.restedRecently(a, now) && !isRoutineSession(a));
     const railSessions = collapsed ? this.railSessions([["Needs you", blocked], ["En cours", working], ["Au repos", resting]], t) : null;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .when(Boolean(railSessions), (el) => el.child(railSessions))
@@ -1568,11 +1726,10 @@ export default class Spaces extends View {
           .on_click((_e, cx) => this.toggleAllSpacesFold(cx))
           .child(svg(`mods/benni-spaces/chevrons-${this.allSpacesFolded() ? "up-down" : "down-up"}.svg`).size(14))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => {
-            if (readWorkspaces().enabled) this.newSpaceIn(this.selectedWorkspace);
-            else run("space.new");
-          }).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .when(readWorkspaces().enabled, (el) => el.child(this.workspaceTabs(t, collapsed)))
+          .on_click(() => this.newSpaceOn(sp.find((p) => p.active)?.machine ?? null)).child(svg("mods/workspace-chrome/plus.svg").size(14))))
+      // With only this computer known, its routines and tabs stay above the list; otherwise each machine's sit under its header.
+      .when(Boolean(thisComputerRoutines), (el) => el.child(div().px(8).flex_none().child(thisComputerRoutines)))
+      .when(onlyThisComputer && readWorkspaces(null).enabled, (el) => el.child(this.workspaceTabs(null, this.lastRows, t, collapsed)))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })

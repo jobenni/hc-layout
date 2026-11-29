@@ -1,10 +1,21 @@
-import { exec, hc, appHome } from "herdr";
+import { exec, hc, appHome, readTextFile, spaces } from "herdr";
 
 const READER = `${appHome()}/mods/claude-workflow/workflow.py`;
 const READ_TIMEOUT_MS = 20000;
 
-async function readWithPython(args) {
-  const result = await exec("python3", ["-I", READER, ...args], { timeout: READ_TIMEOUT_MS });
+let readerSource = null;
+
+/** The machine a space lives on, null for this computer. */
+export function machineOfSpace(spaceId) {
+  return spaces().find((s) => s.id === spaceId)?.machine ?? null;
+}
+
+// Claude Code's files live on the Claude pane's machine, which may not have this mod:
+// the reader's source goes along as `python3 -c`.
+async function readWithPython(machine, args) {
+  readerSource ??= await readTextFile(READER);
+  if (!readerSource) throw new Error(`${READER} introuvable`);
+  const result = await exec("python3", ["-I", "-c", readerSource, ...args], { on: machine, timeout: READ_TIMEOUT_MS });
   if (result.code !== 0) throw new Error(result.stderr.trim() || `workflow.py ${args[0]} a échoué`);
   return JSON.parse(result.stdout);
 }
@@ -21,13 +32,13 @@ export async function readClaudeTerminal(terminal) {
 }
 
 /** @returns {Promise<{session: string | null, runs: WorkflowRun[]}>} */
-export const readRuns = (pid) => readWithPython(["runs", String(pid)]);
+export const readRuns = (machine, pid) => readWithPython(machine, ["runs", String(pid)]);
 
 /** @returns {Promise<{steps: WorkflowStep[]}>} */
-export const readSteps = (runDir) => readWithPython(["steps", runDir]);
+export const readSteps = (machine, runDir) => readWithPython(machine, ["steps", runDir]);
 
 /** @returns {Promise<{offset: number, events: TranscriptEvent[]}>} */
-export const readTranscript = (file, offset) => readWithPython(["transcript", file, String(offset)]);
+export const readTranscript = (machine, file, offset) => readWithPython(machine, ["transcript", file, String(offset)]);
 
 export function transcriptFile(run, agentId) {
   return `${run.dir}/agent-${agentId}.jsonl`;

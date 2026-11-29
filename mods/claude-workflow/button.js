@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, focused, layout, theme, settings, openOverlay, closeOverlay, nextCommand, checking, window as appWindow } from "herdr";
-import { readClaudeTerminal, readRuns, readSteps, isRunInProgress } from "./workflow-files.js";
+import { readClaudeTerminal, readRuns, readSteps, isRunInProgress, machineOfSpace } from "./workflow-files.js";
 
 const POLL_EVERY_MS = 4000;
 
@@ -74,7 +74,7 @@ export class WorkflowButton {
     this.reading = true;
     cx.spawn(async (cx) => {
       try {
-        this.shown = await this.readRunInProgress(pane.terminal);
+        this.shown = await this.readRunInProgress(pane.terminal, machineOfSpace(focused()?.space));
       } catch (error) {
         console.log(`claude-workflow: ${error.message}`);
         this.shown = null;
@@ -85,19 +85,19 @@ export class WorkflowButton {
     });
   }
 
-  async readRunInProgress(terminal) {
+  async readRunInProgress(terminal, machine) {
     const claude = await readClaudeTerminal(terminal);
     if (!claude?.pid || !claude.workingTaskIds.length) return null;
-    const { runs } = await readRuns(claude.pid);
+    const { runs } = await readRuns(machine, claude.pid);
     const run = runs.find((r) => isRunInProgress(r, claude.workingTaskIds));
     if (!run) return null;
-    const { steps } = await readSteps(run.dir);
+    const { steps } = await readSteps(machine, run.dir);
     const finished = steps.filter((s) => s.state !== "running").length;
-    return { terminal, pid: claude.pid, run, finished, started: steps.length };
+    return { terminal, machine, pid: claude.pid, run, finished, started: steps.length };
   }
 
   openViewer() {
-    const { terminal, pid, run } = this.shown;
+    const { terminal, machine, pid, run } = this.shown;
     const area = tabAreaBounds();
     const zoom = Number(settings().zoom) || 1;
     if (this.viewerOverlay) closeOverlay(this.viewerOverlay);
@@ -107,7 +107,7 @@ export class WorkflowButton {
       mod: "claude-workflow",
       kind: "window",
       frame: "none",
-      props: { role: "viewer", terminal, tab: focused()?.tab, pid, runId: run.runId },
+      props: { role: "viewer", terminal, tab: focused()?.tab, machine, pid, runId: run.runId },
       at: { x: Math.round(area.x), y: Math.round(area.y) },
       width: Math.round(area.width / zoom),
       height: Math.round(area.height / zoom),

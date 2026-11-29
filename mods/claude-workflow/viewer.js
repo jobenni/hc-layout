@@ -5,7 +5,6 @@ import { readRuns, readSteps, readTranscript, transcriptFile, phasesWithSteps } 
 
 const FALLBACK_REFRESH_MS = 5000;
 const EVENTS_PER_PAGE = 200;
-const RESULT_PREVIEW_LINES = 3;
 const PROMPT_PREVIEW_LINES = 3;
 const OUTCOME_PREVIEW_LINES = 14;
 const END_TOLERANCE_PX = 40;
@@ -34,6 +33,11 @@ function linesOf(text) {
   return (text ?? "").replace(/\s+$/, "").split("\n");
 }
 
+function collapsedResultLabel(lines) {
+  const count = lines.length === 1 && lines[0] === "" ? 0 : lines.length;
+  return count === 0 ? "(aucune sortie)" : `${count} ligne${count > 1 ? "s" : ""} · déplier`;
+}
+
 function stateColor(t, state) {
   return state === "failed" ? t.ansi1 : state === "running" ? t.working : t.ansi2;
 }
@@ -49,7 +53,8 @@ function emptyTranscript() {
 
 export class WorkflowViewer {
   init(cx) {
-    const { pid, runId } = props();
+    const { machine, pid, runId } = props();
+    this.machine = machine ?? null;
     this.pid = pid;
     this.runId = runId;
     this.run = null;
@@ -80,8 +85,9 @@ export class WorkflowViewer {
     this.watch?.cancel();
   }
 
+  // watchFolder sees this computer only: another machine's run relies on the timed refresh.
   followRunFolder(cx) {
-    if (!this.run) return;
+    if (!this.run || this.machine) return;
     cx.spawn(async (cx) => {
       while (!this.closed) {
         this.watch = watchFolder(this.run.dir);
@@ -101,11 +107,11 @@ export class WorkflowViewer {
     this.loading = true;
     try {
       if (!this.run || this.run.running) {
-        const { runs } = await readRuns(this.pid);
+        const { runs } = await readRuns(this.machine, this.pid);
         this.run = runs.find((r) => r.runId === this.runId) ?? this.run;
       }
       if (!this.run) throw new Error("Workflow introuvable");
-      this.steps = (await readSteps(this.run.dir)).steps;
+      this.steps = (await readSteps(this.machine, this.run.dir)).steps;
       if (!this.pickedByHand) this.selectedAgentId = stepToFollow(this.steps)?.agentId ?? null;
       await this.readSelectedTranscript();
       this.error = null;
@@ -122,7 +128,7 @@ export class WorkflowViewer {
     if (!agentId) return;
     const transcript = this.transcripts.get(agentId) ?? emptyTranscript();
     const wasAtEnd = this.isTranscriptAtEnd();
-    const { offset, events } = await readTranscript(transcriptFile(this.run, agentId), transcript.offset);
+    const { offset, events } = await readTranscript(this.machine, transcriptFile(this.run, agentId), transcript.offset);
     for (const event of events) {
       if (event.kind === "result") transcript.results.set(event.id, event);
       else transcript.events.push(event);
@@ -372,7 +378,6 @@ export class WorkflowViewer {
     const bullet = waiting ? svg(SPINNER).size(11).text_color(t.working).spin(900)
       : div().text_color(result?.error ? t.ansi1 : t.ansi2).child("⏺");
     const lines = result ? linesOf(result.text) : [];
-    const shown = open ? lines : lines.slice(0, RESULT_PREVIEW_LINES);
     return v_flex().id(`wf-tool-${key}`).gap(2).on_click((_e, cx) => this.toggle(key, cx))
       .child(h_flex().items_start().gap(8)
         .child(h_flex().flex_none().w(12).h(18).items_center().child(bullet))
@@ -382,8 +387,7 @@ export class WorkflowViewer {
       .when(Boolean(result), (el) => el.child(h_flex().items_start().gap(8).pl(4)
         .child(div().flex_none().w(16).text_color(t.dim).child("⎿"))
         .child(v_flex().flex_1().min_w(0).font_family(mono).text_size(12).text_color(result.error ? t.ansi1 : t.dim)
-          .child(shown.join("\n") || "(aucune sortie)")
-          .when(!open && lines.length > shown.length, (el) => el.child(div().text_color(t.dim).child(`… +${lines.length - shown.length} lignes`))))));
+          .child(open ? lines.join("\n") || "(aucune sortie)" : collapsedResultLabel(lines)))));
   }
 
   outcomeView(t, step, mono, cx) {
