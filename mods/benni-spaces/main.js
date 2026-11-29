@@ -100,11 +100,12 @@ const CARDED_STATUSES = ["blocked", "working"];
 const RESTING_STATUSES = ["done", "idle"];
 const RESTING_CARD_TTL = 86400000;
 // The spaces benni-routines runs its routines in, one per machine (shared("benni.machines.routines"), app ids):
-// last among their machine's spaces, folded once when they appear, a clock instead of an avatar, and kept out
-// of "En cours" and "Au repos" (a blocked routine still needs you).
+// last among their machine's spaces, left out of the list (their sessions sit under their routine, in the
+// Routines group) except in the rail, and kept out of "En cours" and "Au repos" (a blocked routine still needs you).
 const routinesSpaceIds = () => new Set(Object.values(shared("benni.machines.routines") ?? {}).map((store) => store?.spaceId).filter(Boolean));
 const isRoutinesSpace = (spaceId) => routinesSpaceIds().has(spaceId);
 const isRoutineSession = (a) => Boolean(a.space) && isRoutinesSpace(a.space);
+const listedSpaces = () => spaces().filter((s) => !isRoutinesSpace(s.id));
 // Each machine's routines (shared("benni.machines.routines")) and their next runs (shared("benni.routines.next"),
 // epoch ms, both written by benni-routines), listed above the machine's workspace tabs.
 const routinesStoreOf = (machine) => (shared("benni.machines.routines") ?? {})[machineKey(machine)] ?? null;
@@ -114,7 +115,12 @@ const openRoutinesScreen = (machine, routineId = null) => {
   setShared("benni.routines.show", { machine: machineKey(machine), routine: routineId });
   run("benni-routines.open-target");
 };
-const ROUTINES_LIST_MAX_HEIGHT = 180;
+const ROUTINES_LIST_MAX_HEIGHT = 260;
+// A routine's sessions line up under its name: the row's padding, then its icon and gap.
+const ROUTINE_ROW_PADDING = 8;
+const ROUTINE_ICON = 12;
+const ROUTINE_GAP = 7;
+const ROUTINE_SESSION_INDENT = ROUTINE_ROW_PADDING + ROUTINE_ICON + ROUTINE_GAP;
 const DAY_NAMES = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 const MONTH_NAMES = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 // "14:05" today, "demain 09:00", "lun. 09:00" within the week, else "3 déc.".
@@ -328,6 +334,8 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     try { this.foldedSpaces = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { this.foldedSpaces = new Set(); }
+    try { this.foldedRoutineGroups = new Set(JSON.parse(localStorage.getItem("routines.groupsFolded") ?? "[]")); } catch { this.foldedRoutineGroups = new Set(); }
+    this.spaceSessions = { agents: new Map(), terminals: new Map() }; // the sessions grouped() last drew, by space
     this.selectedWorkspaces = readSelectedWorkspaces(); // machineKey -> the tab whose spaces the list shows
     this.followedActiveSpace = null; // the active space the selected tab last followed
     this.newSpaceWorkspace = null; // { id, at, known }: the workspace a space being made from the sidebar joins
@@ -463,19 +471,6 @@ export default class Spaces extends View {
   sameRepo(key, keys) {
     const repo = this.git[key]?.repo;
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
-  }
-
-  foldRoutinesSpaceOnce() {
-    // localStorage routines.folded: the Routines space ids already folded once (an older plain id counts as one).
-    let done;
-    try { done = JSON.parse(localStorage.getItem("routines.folded") ?? "[]"); } catch { done = [localStorage.getItem("routines.folded")]; }
-    if (!Array.isArray(done)) done = [String(done)];
-    const shown = new Set(spaces().map((s) => s.id));
-    const fresh = [...routinesSpaceIds()].filter((id) => shown.has(id) && !done.includes(id));
-    if (!fresh.length) return;
-    localStorage.setItem("routines.folded", JSON.stringify([...done.filter((id) => shown.has(id)), ...fresh]));
-    for (const id of fresh) this.foldedSpaces.add(id);
-    this.saveFoldedSpaces();
   }
 
   saveFoldedSpaces() {
@@ -625,41 +620,91 @@ export default class Spaces extends View {
     return h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_none().h(32).px(8).gap(2).items_center().overflow_x_scroll().children(tabs);
   }
 
-  // One machine's routines, above its workspace tabs: nothing when it has none (or in the rail).
-  routinesSection(machine, t, { maxHeight = null } = {}) {
+  // A machine's routines, each with the sessions of the tabs its runs opened in the Routines space ("<routine> · HH:MM");
+  // the space's tabs no run or routine name accounts for (a deleted routine, a tab opened by hand) go in `others`.
+  routineGroups(machine) {
     const store = routinesStoreOf(machine);
     const routines = store?.routines ?? [];
-    if (!routines.length) return null;
+    const space = store?.spaceId ? spaces().find((s) => s.id === store.spaceId) : null;
+    const agentsThere = this.spaceSessions.agents.get(space?.id) ?? [];
+    const terminalsThere = this.spaceSessions.terminals.get(space?.id) ?? [];
+    const sessionsOf = (tabIds) => ({ agents: agentsThere.filter((a) => tabIds.has(a.tab)), terminals: terminalsThere.filter((p) => tabIds.has(p.tab)) });
+    const runs = store?.runs ?? [];
+    const tabsOfRoutine = new Map(routines.map((routine) => [routine.id, new Set()]));
+    const otherTabs = new Set();
+    for (const tab of space?.tabs ?? []) {
+      const run = runs.find((r) => r.tab === tab.id) ?? runs.find((r) => !r.tab && r.tabName === tab.name);
+      const routineId = tabsOfRoutine.has(run?.routine) ? run.routine : routines.find((r) => tab.name?.startsWith(`${r.name} · `))?.id;
+      (routineId ? tabsOfRoutine.get(routineId) : otherTabs).add(tab.id);
+    }
+    return { routines: routines.map((routine) => ({ routine, ...sessionsOf(tabsOfRoutine.get(routine.id)) })), others: sessionsOf(otherTabs) };
+  }
+
+  toggleRoutineGroupFold(machine, cx) {
+    const key = machineKey(machine);
+    this.foldedRoutineGroups.has(key) ? this.foldedRoutineGroups.delete(key) : this.foldedRoutineGroups.add(key);
+    localStorage.setItem("routines.groupsFolded", JSON.stringify([...this.foldedRoutineGroups]));
+    cx.notify();
+  }
+
+  routineRow(machine, routine, isRunning, nextRun, t) {
+    const status = isRunning ? div().text_color(t.working).child("en cours")
+      : !routine.enabled ? div().child("désactivée")
+      : nextRun ? div().child(nextRunText(nextRun)) : div().child("—");
+    return h_flex().id(`routine-row-${machineKey(machine) || "local"}-${routine.id}`).h(26).flex_none().px(ROUTINE_ROW_PADDING).gap(ROUTINE_GAP).items_center().rounded(7)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(routine.description ? `${routine.name} · ${routine.description}` : routine.name)
+      .on_click(() => openRoutinesScreen(machine, routine.id))
+      .child(isRunning
+        ? svg("mods/workspace-chrome/spinner.svg").size(ROUTINE_ICON).flex_none().text_color(t.working).spin(900)
+        : svg("mods/workspace-chrome/clock.svg").size(ROUTINE_ICON).flex_none().text_color(routine.enabled ? t.muted : t.dim))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
+      .child(status.flex_none().text_size(11).text_color(isRunning ? t.working : t.dim));
+  }
+
+  routineSessionRows({ agents: agentList, terminals: terminalList }, t) {
+    return [
+      ...agentList.map((a) => this.agentRow(a, ROUTINE_SESSION_INDENT, t)),
+      ...terminalList.map((p) => this.terminalRow(p, ROUTINE_SESSION_INDENT, t)),
+    ];
+  }
+
+  // One machine's Routines group, above its workspace tabs, foldable: nothing when it has neither a routine
+  // nor a session in its Routines space (or in the rail).
+  routinesSection(machine, t, { maxHeight = null } = {}) {
+    const store = routinesStoreOf(machine);
+    const groups = this.routineGroups(machine);
+    const otherRows = this.routineSessionRows(groups.others, t);
+    if (!groups.routines.length && !otherRows.length) return null;
     const key = machineKey(machine) || "local";
+    const folded = this.foldedRoutineGroups.has(machineKey(machine));
     const nextRuns = nextRunsOf(machine);
-    const running = new Set((store.runs ?? []).filter((r) => r.status === "running").map((r) => r.routine));
-    const rows = routines.map((routine) => {
-      const isRunning = running.has(routine.id);
-      const next = nextRuns[routine.id];
-      const status = isRunning ? div().text_color(t.working).child("en cours")
-        : !routine.enabled ? div().child("désactivée")
-        : next ? div().child(nextRunText(next)) : div().child("—");
-      return h_flex().id(`routine-row-${key}-${routine.id}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
-        .cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(routine.description ? `${routine.name} · ${routine.description}` : routine.name)
-        .on_click(() => openRoutinesScreen(machine, routine.id))
-        .child(isRunning
-          ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)
-          : svg("mods/workspace-chrome/clock.svg").size(12).flex_none().text_color(routine.enabled ? t.muted : t.dim))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
-        .child(status.flex_none().text_size(11).text_color(isRunning ? t.working : t.dim));
-    });
+    const running = new Set((store?.runs ?? []).filter((r) => r.status === "running").map((r) => r.routine));
+    const rows = groups.routines.flatMap(({ routine, ...sessions }) => [
+      this.routineRow(machine, routine, running.has(routine.id), nextRuns[routine.id], t),
+      ...this.routineSessionRows(sessions, t),
+    ]);
+    const othersTitle = h_flex().id(`routines-others-${key}`).h(22).flex_none().px(ROUTINE_ROW_PADDING).items_center()
+      .text_size(11).text_color(t.dim).child("Autres sessions");
     const list = v_flex().id(`routines-list-${key}`).flex_none().gap(1)
       .when(maxHeight !== null, (el) => el.max_h(maxHeight).overflow_y_scrollbar())
-      .children(rows);
-    return v_flex().id(`routines-${key}`).flex_none().pb(12)
-      .child(h_flex().id(`routines-title-${key}`).h(24).flex_none().px(8).gap(6).items_center().rounded(6)
+      .children(otherRows.length ? [...rows, othersTitle, ...otherRows] : rows);
+    const foldToggle = h_flex().id(`routines-fold-${key}`).flex_none().size(22).rounded(4).items_center().justify_center()
+      .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(folded ? "Déplier" : "Replier")
+      .on_click((_e, cx) => { cx.stop_propagation(); this.toggleRoutineGroupFold(machine, cx); })
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(14));
+    return v_flex().id(`routines-${key}`).flex_none().pb(folded ? 6 : 12)
+      .child(h_flex().id(`routines-title-${key}`).h(24).flex_none().pl(8).gap(6).items_center().rounded(6)
         .text_size(11).font_medium().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip(`Ouvrir les routines de ${machine ?? "cet ordinateur"}`)
         .on_click(() => openRoutinesScreen(machine))
         .child("Routines")
-        .child(div().px(5).h(15).rounded(4).bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).flex().items_center().child(String(routines.length))))
-      .child(list);
+        .child(div().px(5).h(15).rounded(4).bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).flex().items_center().child(String(groups.routines.length)))
+        .when(folded && running.size > 0, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .child(div().flex_1())
+        .child(foldToggle))
+      .when(!folded, (el) => el.child(list));
   }
 
   emptyWorkspace(machine, ws, t, collapsed) {
@@ -677,12 +722,12 @@ export default class Spaces extends View {
   }
 
   allSpacesFolded() {
-    const sp = spaces();
-    return sp.length > 0 && sp.every((s) => this.foldedSpaces.has(s.id));
+    const listed = listedSpaces();
+    return listed.length > 0 && listed.every((s) => this.foldedSpaces.has(s.id));
   }
 
   toggleAllSpacesFold(cx) {
-    this.foldedSpaces = this.allSpacesFolded() ? new Set() : new Set(spaces().map((s) => s.id));
+    this.foldedSpaces = this.allSpacesFolded() ? new Set() : new Set(listedSpaces().map((s) => s.id));
     this.saveFoldedSpaces();
     cx.notify();
   }
@@ -762,13 +807,13 @@ export default class Spaces extends View {
     return div().size(7).mx(3).flex_none().rounded(4).bg(status === "done" ? (t.done ?? t.dim) : t.dim + "00");
   }
 
-  agentRow(a, tree, t) {
+  agentRow(a, indent, t) {
     const pic = agentIcon(a.program, SESSION_ICON, t.foreground, this.bots[this.botPlaces?.get(a.address)] === true);
     const since = this.changed[a.address]?.at;
     const quiet = a.status === "idle" && !a.focused;
     return h_flex()
       .id(`space-agent-${a.address}`)
-      .pl(sessionIndent(tree))
+      .pl(indent)
       .pr(8)
       .h(26)
       .flex_none()
@@ -1203,14 +1248,14 @@ export default class Spaces extends View {
         .children(list.map((a) => this.sessionCard(a, this.sessionPlace(a, sp, ps), t))));
   }
 
-  terminalRow(p, tree, t) {
+  terminalRow(p, indent, t) {
     const pic = agentIcon(p.program, SESSION_ICON, t.muted) ?? h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/terminal.svg").size(13).text_color(t.dim));
     const busy = !p.program?.shell;
     const name = terminalName(p);
     const folder = folderName(p.cwd);
     return h_flex()
       .id(`space-terminal-${p.pane}`)
-      .pl(sessionIndent(tree))
+      .pl(indent)
       .pr(8)
       .h(24)
       .flex_none()
@@ -1369,7 +1414,6 @@ export default class Spaces extends View {
       const sameMachine = (r) => (r.w.machine ?? null) === (routines.w.machine ?? null);
       out.splice(out.findLastIndex(sameMachine) + 1, 0, routines);
     }
-    this.foldRoutinesSpaceOnce();
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -1400,16 +1444,20 @@ export default class Spaces extends View {
   // Machine, then its workspace tabs (in their order, when it uses them), then the list's order.
   // A machine using workspaces shows the selected tab's spaces only.
   grouped(t, collapsed) {
-    const rows = this.ordered();
+    const ordered = this.ordered();
     // A worktree drawn under its main checkout stays in that checkout's workspace.
     let main = null;
-    for (const r of rows) {
+    for (const r of ordered) {
       if (!r.tree) main = r;
       r.ws = r.tree && main ? main.ws : workspaceOfSpace(readWorkspaces(r.w.machine), r.w.id);
     }
+    // The Routines spaces keep their rail cell; in the full list their sessions sit in the Routines group instead.
+    const listed = ordered.filter((r) => !isRoutinesSpace(r.w.id));
+    const rows = collapsed ? ordered : listed;
     this.lastRows = rows;
-    this.followActiveSpace(rows);
-    const machineNames = [null, ...this.remoteMachines(rows)];
+    this.followActiveSpace(listed);
+    const machineNames = [null, ...this.remoteMachines(ordered)];
+    this.onlyThisComputer = machineNames.length === 1;
     const rowsOfMachine = (m) => rows.filter((r) => (r.w.machine ?? null) === m);
     const inTabOrder = (m) => {
       const mine = rowsOfMachine(m);
@@ -1418,15 +1466,23 @@ export default class Spaces extends View {
     };
     const bySpace = collapsed ? new Map() : this.agentsBySpace();
     const terminalsBySpace = collapsed ? new Map() : this.terminalsBySpace();
-    setAgentOrder(machineNames.flatMap(inTabOrder).flatMap((r) => (bySpace.get(r.w.id) ?? []).map((a) => a.address)));
+    this.spaceSessions = { agents: bySpace, terminals: terminalsBySpace };
+    const routineAgentsOf = (m) => {
+      const { routines, others } = this.routineGroups(m);
+      return [...routines.flatMap((group) => group.agents), ...others.agents];
+    };
+    setAgentOrder(machineNames.flatMap((m) => [
+      ...routineAgentsOf(m),
+      ...inTabOrder(m).flatMap((r) => bySpace.get(r.w.id) ?? []),
+    ]).map((a) => a.address));
     const sessionsOf = (r) => bySpace.get(r.w.id) ?? [];
     const drawSpace = (r) => (collapsed ? this.compact(r, t) : this.row(r, t, sessionsOf(r)));
     const shownAgents = (r) => (this.foldedSpaces.has(r.w.id) ? [] : sessionsOf(r));
     const shownTerminals = (r) => (this.foldedSpaces.has(r.w.id) ? [] : terminalsBySpace.get(r.w.id) ?? []);
     const drawAll = (list) => list.flatMap((r) => [
       drawSpace(r),
-      ...shownAgents(r).map((a) => this.agentRow(a, r.tree, t)),
-      ...shownTerminals(r).map((p) => this.terminalRow(p, r.tree, t)),
+      ...shownAgents(r).map((a) => this.agentRow(a, sessionIndent(r.tree), t)),
+      ...shownTerminals(r).map((p) => this.terminalRow(p, sessionIndent(r.tree), t)),
     ]);
     const rowsUnder = (r) => shownAgents(r).length + shownTerminals(r).length;
     const childIndexOf = (list, found) => found < 0 ? -1 : list.slice(0, found).reduce((n, r) => n + 1 + rowsUnder(r), 0);
@@ -1644,8 +1700,7 @@ export default class Spaces extends View {
           .gap(tree ? SESSION_GAP : 9)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_ICON_INDENT).child(h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))))
-          .when(!tree && isRoutinesSpace(w.id), el => el.child(routinesMark(18, t)))
-          .when(!tree && !isRoutinesSpace(w.id), el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded && sessions.length > 0, (el) => el.child(this.sessionCounters(w, sessions, t)))
@@ -1699,7 +1754,7 @@ export default class Spaces extends View {
     }
     if (changed) setShared("space.colors", kept);
     const list = this.grouped(t, collapsed);
-    const onlyThisComputer = this.remoteMachines(this.lastRows).length === 0;
+    const onlyThisComputer = this.onlyThisComputer;
     const thisComputerRoutines = onlyThisComputer && !collapsed ? this.routinesSection(null, t, { maxHeight: ROUTINES_LIST_MAX_HEIGHT }) : null;
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
