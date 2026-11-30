@@ -37,6 +37,17 @@
               "min": 90
             }
           ]
+        },
+        {
+          "id": "wsl",
+          "type": "block",
+          "content": {
+            "mod": "benni-wsl"
+          },
+          "size": {
+            "px": 34
+          },
+          "hidden": true
         }
       ],
       "size": {

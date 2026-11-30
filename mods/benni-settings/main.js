@@ -1,11 +1,11 @@
 // The layout's own settings, opened as a dialog from the tab bar's gear.
-// Sections on the left: Workspaces (groups of spaces above the Spaces list) and Mise à jour.
+// Sections on the left: Workspaces (groups of spaces above the Spaces list), WSL and Mise à jour.
 // Workspaces live in each machine's benni/workspaces.json (see workspaces-store.js), which benni-spaces
 // draws from its cache; a space with no workspace (or a deleted one's) is in the default one.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, readTextFile, appHome, checking, notify } from "herdr";
+import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, run, readTextFile, appHome, checking, notify, window } from "herdr";
 import { machineOfKey } from "./machine-files.js";
 import { DEFAULT_WORKSPACE, WORKSPACES_CACHE_KEY, readWorkspaces, workspacesState, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
@@ -33,10 +33,19 @@ async function readLatestCommit(branch) {
   return commit;
 }
 
+// Réglages › WSL, repeated in benni-spaces and benni-wsl: on (and only on Windows), the sidebar's WSL row
+// (layout block "wsl", mod benni-wsl) shows and keeps the distro up, and new spaces go to WSL.
+const WSL_OPTION_KEY = "benni.wsl";
+const WSL_BLOCK_ID = "wsl";
+const WSL_KEEPALIVE = "wsl-keepalive";
+const WSL_PROJECT = "github.com/emoss08/herdr-wsl";
+const onWindows = () => window()?.platform === "windows";
+
 // benni-spaces names the machine whose workspace tab was right-clicked here.
 const SETTINGS_MACHINE_KEY = "benni.settings.machine";
 const SECTIONS = [
   { id: "workspaces", label: "Workspaces", icon: "mods/workspace-chrome/layers.svg" },
+  { id: "wsl", label: "WSL", icon: "mods/workspace-chrome/terminal.svg" },
   { id: "update", label: "Mise à jour", icon: "mods/git-graph/icons/refresh.svg" },
 ];
 
@@ -87,10 +96,12 @@ export default class Settings extends View {
     setShared(SETTINGS_MACHINE_KEY, null);
     this.machineList = []; // hc machine ls, without temporary machines
     this.saveError = "";
+    this.wslMachine = "wsl"; // herdr-wsl's mods/wsl/config.json `machine`
     this.handle.focus();
     if (checking()) return;
     this.reloadWorkspaces(cx);
     this.listMachines(cx);
+    this.readWslMachine(cx);
     this.checkForUpdate(cx);
     this.resumeRunningInstall(cx);
   }
@@ -270,6 +281,21 @@ export default class Settings extends View {
     }, cx);
   }
 
+  readWslMachine(cx) {
+    cx.spawn(async (cx) => {
+      try { this.wslMachine = JSON.parse((await readTextFile(`${appHome()}/mods/wsl/config.json`)) ?? "{}").machine || this.wslMachine; } catch {}
+      cx.notify();
+    });
+  }
+
+  // Off, the row hides and the keepalive ends: the hidden row's timers stop it too, but the row may never have run.
+  setWslOption(on, cx) {
+    setShared(WSL_OPTION_KEY, on);
+    run(on ? "layout.show" : "layout.hide", { id: WSL_BLOCK_ID });
+    if (!on) hc(["kill", WSL_KEEPALIVE]).catch(() => {});
+    cx.notify();
+  }
+
   setEnabled(enabled, cx) {
     this.editWorkspaces((store) => { store.enabled = enabled; }, cx);
   }
@@ -379,6 +405,33 @@ export default class Settings extends View {
     return h_flex().gap(4).flex_wrap().children(this.machineChoices().map(chip));
   }
 
+  wslSection(t) {
+    const available = onWindows();
+    const on = available && shared(WSL_OPTION_KEY) === true;
+    const machine = machines().find((m) => m.name === this.wslMachine);
+    const steps = [
+      `1. Sous Windows, clone ${WSL_PROJECT} et lance setup.ps1 : il installe un serveur ssh dans la distribution, une clé et la machine Herdr « wsl ».`,
+      "2. setup.ps1 bascule sur son layout main-wsl : reviens sur benni (layout.switch benni), puis active l'option ci-dessus.",
+      "3. Pour remplacer les spaces PowerShell nus par des spaces WSL : \"redirect_local\": true dans mods/wsl/config.json.",
+    ];
+    return v_flex().gap(14)
+      .when(!available, (el) => el.child(div().w_full().px(10).py(6).rounded(7).bg(t.raised).border_1().border_color(t.border)
+        .text_size(11.5).text_color(t.muted).child("WSL n'existe que sous Windows : l'option est inactive sur cet ordinateur.")))
+      .child(h_flex().gap(12).items_center().when(!available, (el) => el.opacity(0.5))
+        .child(v_flex().flex_1().min_w(0).gap(3)
+          .child(div().text_size(13).font_medium().text_color(t.foreground).child("Travailler dans WSL"))
+          .child(div().w_full().text_size(11.5).text_color(t.muted)
+            .child("Ajoute une ligne WSL en bas de la barre latérale (état de la connexion, nouveau space, reconnexion), garde la distribution allumée, masque « This computer » tant qu'il n'a aucun space et envoie le + des Spaces vers WSL.")))
+        .child(available
+          ? this.toggle("wsl-enabled", on, t, (_e, cx) => this.setWslOption(!on, cx))
+          : h_flex().id("wsl-enabled").w(34).h(20).p(2).flex_none().rounded(10).bg(t.input).child(div().size(16).rounded(8).bg("#ffffff"))))
+      .when(available, (el) => el.child(div().w_full().text_size(11.5).text_color(machine ? t.dim : t.blocked)
+        .child(machine ? `Machine ${this.wslMachine} : ${machine.layout === "ready" ? "connectée" : machine.layout === "loading" ? "en connexion" : "hors ligne"}.` : `Machine ${this.wslMachine} absente : lance setup.ps1 d'abord.`)))
+      .child(v_flex().gap(4).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
+        .child(div().text_size(12).font_medium().text_color(t.foreground).child("Mise en place (une fois)"))
+        .children(steps.map((step) => div().w_full().text_size(11.5).text_color(t.muted).child(step))));
+  }
+
   channelChoice(channel, title, detail, t) {
     const chosen = chosenChannel() === channel;
     const locked = this.update.phase === "installing";
@@ -440,6 +493,7 @@ export default class Settings extends View {
           .child(this.iconButton("settings-close", "mods/pane/close.svg", "Fermer (Esc)", t, () => closeOverlay(props().overlay))))
         .child(v_flex().id("settings-body").flex_1().min_h(0).px(20).pb(20).overflow_y_scrollbar()
           .when(this.section === "workspaces", (el) => el.child(this.workspacesSection(t)))
+          .when(this.section === "wsl", (el) => el.child(this.wslSection(t)))
           .when(this.section === "update", (el) => el.child(this.updateSection(t)))));
   }
 }

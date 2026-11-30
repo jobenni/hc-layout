@@ -18,6 +18,13 @@ const UPDATE_KEY = "benni.update";
 const CHANNEL_KEY = "benni.channel";
 const CHANNEL_BRANCHES = { stable: "main", canary: "canary" };
 
+// Réglages › WSL (benni-wsl draws the row and keeps the distro up; repeated there and in benni-settings).
+// On, and only on Windows: "This computer" is left out while it has no spaces, and the header's + makes a
+// space on the WSL machine (herdr-wsl's mods/wsl/config.json `machine`, default `wsl`) while it's ready.
+const WSL_OPTION_KEY = "benni.wsl";
+const WSL_BLOCK_ID = "wsl";
+const wslOptionOn = () => shared(WSL_OPTION_KEY) === true && window()?.platform === "windows";
+
 const chosenChannel = () => (shared(CHANNEL_KEY) === "canary" ? "canary" : "stable");
 const chosenBranch = () => CHANNEL_BRANCHES[chosenChannel()];
 
@@ -344,9 +351,11 @@ export default class Spaces extends View {
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.syncingWorkspaces = new Set(); // machineKeys whose file is being read
     this.workspacesReady = {}; // machineKey -> its layout was ready at the last reload
+    this.wslMachine = "wsl";
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     if (!checking()) {
+      this.followWslOption(cx);
       this.reloadWorkspaces(cx);
       cx.timer.every(WORKSPACES_RELOAD, (cx) => this.reloadWorkspaces(cx));
       // A machine that comes back is read at once, not at the next reload.
@@ -359,6 +368,27 @@ export default class Spaces extends View {
       cx.timer.after(UPDATE_FIRST_CHECK_DELAY, (cx) => this.checkLayoutUpdate(cx));
       cx.timer.every(UPDATE_CHECK_INTERVAL, (cx) => this.checkLayoutUpdate(cx));
     }
+  }
+
+  // The WSL row's block follows the option: a layout update or reset can bring back the file's `hidden`.
+  followWslOption(cx) {
+    run(wslOptionOn() ? "layout.show" : "layout.hide", { id: WSL_BLOCK_ID });
+    cx.spawn(async (cx) => {
+      try { this.wslMachine = JSON.parse((await readTextFile(`${appHome()}/mods/wsl/config.json`)) ?? "{}").machine || this.wslMachine; } catch {}
+      cx.notify();
+    });
+  }
+
+  // With the WSL option on and no space left on this computer, its group goes: WSL is where spaces are.
+  hidesThisComputer() {
+    return wslOptionOn() && !spaces().some((s) => !s.machine);
+  }
+
+  // Where the header's + makes a space: the active space's machine, but WSL instead of this computer when ready.
+  newSpaceTarget() {
+    const machine = spaces().find((s) => s.active)?.machine ?? null;
+    if (machine || !wslOptionOn()) return machine;
+    return machines().some((m) => m.name === this.wslMachine && m.layout === "ready") ? this.wslMachine : null;
   }
 
   // Notifies once per new commit on GitHub; a layout installed by hand (no recorded commit) is never nagged.
@@ -1456,8 +1486,9 @@ export default class Spaces extends View {
     const rows = collapsed ? ordered : listed;
     this.lastRows = rows;
     this.followActiveSpace(listed);
-    const machineNames = [null, ...this.remoteMachines(ordered)];
-    this.onlyThisComputer = machineNames.length === 1;
+    const remote = this.remoteMachines(ordered);
+    const machineNames = remote.length && this.hidesThisComputer() ? remote : [null, ...remote];
+    this.onlyThisComputer = machineNames.length === 1 && machineNames[0] === null;
     const rowsOfMachine = (m) => rows.filter((r) => (r.w.machine ?? null) === m);
     const inTabOrder = (m) => {
       const mine = rowsOfMachine(m);
@@ -1510,7 +1541,7 @@ export default class Spaces extends View {
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    if (machineNames.length === 1) {
+    if (this.onlyThisComputer) {
       const { shown, items } = section(null);
       if (loading(null) && !rowsOfMachine(null).length) return [loadingRow(null)];
       this.activeAt = childIndexOf(shown, shown.findIndex(r => r.w.active));
@@ -1781,7 +1812,7 @@ export default class Spaces extends View {
           .on_click((_e, cx) => this.toggleAllSpacesFold(cx))
           .child(svg(`mods/benni-spaces/chevrons-${this.allSpacesFolded() ? "up-down" : "down-up"}.svg`).size(14))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => this.newSpaceOn(sp.find((p) => p.active)?.machine ?? null)).child(svg("mods/workspace-chrome/plus.svg").size(14))))
+          .on_click(() => this.newSpaceOn(this.newSpaceTarget())).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       // With only this computer known, its routines and tabs stay above the list; otherwise each machine's sit under its header.
       .when(Boolean(thisComputerRoutines), (el) => el.child(div().px(8).flex_none().child(thisComputerRoutines)))
       .when(onlyThisComputer && readWorkspaces(null).enabled, (el) => el.child(this.workspaceTabs(null, this.lastRows, t, collapsed)))
