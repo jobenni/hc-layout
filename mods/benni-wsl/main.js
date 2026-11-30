@@ -1,18 +1,31 @@
 // WSL: spaces in Linux, through WSL 2. Ported from herdr-wsl's `wsl` mod (MIT, github.com/emoss08/herdr-wsl,
 // LICENSE alongside), gated by Réglages › WSL: shared("benni.wsl") on, and only on Windows.
 //
-// The distro is a Herdr machine (`wsl` by default) reached over ssh, set up by herdr-wsl's setup.ps1, which
-// also writes mods/wsl/config.json ({ machine, distro, redirect_local }). This mod keeps the distro running
+// The distro is a Herdr machine (`wsl` by default) reached over ssh, set up by setup-wsl.ps1 (herdr-wsl's
+// setup.ps1), which benni-settings starts as the hc terminal `wsl-setup` when the option is turned on. It writes
+// <appHome>/benni/wsl.json ({ machine, distro, port, redirect_local }). This mod follows that terminal into
+// shared("benni.wsl.setup"), publishes the machine's name in shared("benni.wsl.machine"), keeps the distro running
 // (WSL stops an idle distro, and the machine with it), reconnects the machine when the distro is back, shows
 // the connection, and opens new spaces there. Off, it starts nothing: its block stays alive once shown, so
 // every timer checks the option.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { appHome, checking, exec, hc, machines, nextCommand, panes, readTextFile, run, shared, spaces, terminals, theme, window } from "herdr";
+import { appHome, checking, exec, hc, machines, nextCommand, panes, readTextFile, run, setShared, shared, spaces, terminals, theme, window } from "herdr";
 
 // Repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
 const WSL_OPTION_KEY = "benni.wsl";
+const WSL_MACHINE_KEY = "benni.wsl.machine";
+const WSL_SETUP_KEY = "benni.wsl.setup"; // { phase: "running" | "failed" | "done", error }
+const WSL_SETUP_TERMINAL = "wsl-setup";
+const wslConfigPath = () => `${appHome()}/benni/wsl.json`;
 const wslOptionOn = () => shared(WSL_OPTION_KEY) === true && window()?.platform === "windows";
+
+// The script's own last words: its `error: ...` line (Fail), else the last line it printed.
+function setupFailure(output) {
+  const lines = output.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const error = [...lines].reverse().find((l) => l.startsWith("error:"));
+  return error ? error.slice("error:".length).trim() : lines.at(-1) ?? "setup-wsl.ps1 stopped";
+}
 
 const KEEPALIVE = "wsl-keepalive"; // hidden local terminal holding a wsl.exe session open
 const NUDGE_EVERY = 15000;        // ms between reconnect attempts while the machine is offline
@@ -23,7 +36,9 @@ const STATE = {
   ready: { word: "connected", color: (t) => t.ansi2 },
   loading: { word: "connecting", color: (t) => t.ansi3 },
   unavailable: { word: "offline", color: (t) => t.blocked },
-  missing: { word: "not set up: run setup.ps1", color: (t) => t.dim },
+  missing: { word: "not set up", color: (t) => t.dim },
+  settingUp: { word: "setting up…", color: (t) => t.ansi3 },
+  setupFailed: { word: "setup failed", color: (t) => t.blocked },
 };
 
 // WSL's default distro: the `*` row of `wsl -l -v`. wsl.exe writes UTF-16, hence the NULs.
@@ -45,17 +60,13 @@ export default class Wsl extends View {
     this.why = null;         // hc's reason while the machine is offline
     this.lastNudge = 0;
     this.launched = 0;       // when the keepalive was last started
-    this.configRead = false; // mods/wsl/config.json read (or found missing)
+    this.configRead = false; // benni/wsl.json read (or found missing)
     this.distroAsked = false; // WSL asked for its default distro
     this.seen = new Set(spaces().map((s) => s.id)); // spaces there at start are never redirected
     if (checking()) return;
+    this.followingSetup = true; // a setup may have been running before this copy started
     cx.spawn(async (cx) => {
-      try {
-        const cfg = JSON.parse((await readTextFile(`${appHome()}/mods/wsl/config.json`)) ?? "{}");
-        this.machine = cfg.machine || this.machine;
-        this.distro = cfg.distro || null;
-        this.redirect = cfg.redirect_local === true;
-      } catch { /* defaults */ }
+      await this.readConfig();
       this.configRead = true;
       this.health(cx);
       cx.notify();
@@ -75,14 +86,65 @@ export default class Wsl extends View {
     });
   }
 
+  async readConfig() {
+    try {
+      const cfg = JSON.parse((await readTextFile(wslConfigPath())) ?? "{}");
+      this.machine = cfg.machine || this.machine;
+      this.distro = cfg.distro || this.distro;
+      this.redirect = cfg.redirect_local === true;
+    } catch { /* defaults */ }
+    if (shared(WSL_MACHINE_KEY) !== this.machine) setShared(WSL_MACHINE_KEY, this.machine);
+  }
+
   state() {
     return machines().find((x) => x.name === this.machine)?.layout ?? "missing";
+  }
+
+  // The row's state: the machine's, or while it doesn't exist yet, the setup's.
+  rowState() {
+    const state = this.state();
+    if (state !== "missing") return state;
+    const phase = shared(WSL_SETUP_KEY)?.phase;
+    return phase === "running" ? "settingUp" : phase === "failed" ? "setupFailed" : state;
+  }
+
+  // While benni-settings says a setup runs (or once at start), its terminal tells how it went.
+  followSetup(cx) {
+    if (!this.followingSetup && shared(WSL_SETUP_KEY)?.phase !== "running") return;
+    this.followingSetup = false;
+    cx.spawn(async (cx) => {
+      const got = await hc(["get", WSL_SETUP_TERMINAL]).catch(() => null);
+      let terminal = null;
+      try { terminal = got?.code === 0 ? JSON.parse(got.stdout) : null; } catch {}
+      if (!terminal) {
+        if (shared(WSL_SETUP_KEY)?.phase === "running" && Date.now() - (shared(WSL_SETUP_KEY)?.at ?? 0) > 30000) {
+          setShared(WSL_SETUP_KEY, { phase: "failed", error: "setup-wsl.ps1 didn't start" });
+        }
+        return;
+      }
+      if (terminal.state === "live") {
+        if (shared(WSL_SETUP_KEY)?.phase !== "running") setShared(WSL_SETUP_KEY, { phase: "running", at: Date.now() });
+        return;
+      }
+      if (shared(WSL_SETUP_KEY)?.phase !== "running") return;
+      if (terminal.exit_code === 0) {
+        await this.readConfig();
+        setShared(WSL_SETUP_KEY, { phase: "done" });
+        this.distroAsked = false;
+      } else {
+        const output = await hc(["read", WSL_SETUP_TERMINAL]).catch(() => null);
+        setShared(WSL_SETUP_KEY, { phase: "failed", error: setupFailure(output?.stdout ?? "") });
+      }
+      cx.notify();
+    });
   }
 
   // The keepalive, and while the machine is offline a reconnect every NUDGE_EVERY. Off: the keepalive ends.
   health(cx) {
     if (!wslOptionOn()) { this.stopKeepAlive(); return; }
     if (!this.configRead) return;
+    this.followSetup(cx);
+    if (this.state() === "missing") return;
     this.askDefaultDistro(cx);
     this.keepAlive();
     if (this.state() === "unavailable") this.wake(cx, false);
@@ -163,7 +225,7 @@ export default class Wsl extends View {
     const root = h_flex().id("wsl-root").size_full().items_center().text_size(12.5).text_color(t.muted)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); });
     if (!wslOptionOn()) return root;
-    const state = this.state();
+    const state = this.rowState();
     // A state this version doesn't know (a newer Herdr) shows as itself.
     const s = STATE[state] ?? { word: String(state).replace(/_/g, " "), color: (t) => t.dim };
     const ready = state === "ready";
@@ -171,7 +233,10 @@ export default class Wsl extends View {
     // Connected, the row opens a space; offline, it wakes WSL and reconnects.
     const act = (_e, cx) => (ready ? this.newSpace() : offline ? this.wake(cx, true) : null);
     const tip = ready ? "New WSL space" : offline ? `Offline: ${this.why ?? "WSL isn't reachable"}. Click to reconnect.`
-      : state === "loading" ? "Connecting to WSL…" : state === "missing" ? "Run setup.ps1 from github.com/emoss08/herdr-wsl"
+      : state === "loading" ? "Connecting to WSL…"
+      : state === "settingUp" ? "Préparation de WSL (sshd, clé, machine Herdr)…"
+      : state === "setupFailed" ? `Préparation échouée : ${shared(WSL_SETUP_KEY)?.error ?? ""}. Réessaie dans Réglages › WSL.`
+      : state === "missing" ? "Prépare WSL dans Réglages › WSL"
       : `WSL is ${s.word}`;
     const dot = div().size(7).rounded(4).bg(s.color(t));
     if (this.width < RAIL_WIDTH) {
@@ -181,7 +246,7 @@ export default class Wsl extends View {
     return root.px(14).gap(8)
       .child(dot)
       .child(div().text_color(t.foreground).child("WSL"))
-      .child(div().id("wsl-state").flex_1().truncate().text_color(offline ? t.blocked : t.dim).tooltip(tip)
+      .child(div().id("wsl-state").flex_1().truncate().text_color(offline || state === "setupFailed" ? t.blocked : t.dim).tooltip(tip)
         .when(offline, (el) => el.cursor_pointer().on_click(act))
         .child(this.distro ? `${this.distro} · ${s.word}` : s.word))
       .when(ready || offline, (el) => el.child(div().id("wsl-act").px(6).rounded(4).text_size(15).text_color(t.muted)

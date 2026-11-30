@@ -20,8 +20,9 @@ const CHANNEL_BRANCHES = { stable: "main", canary: "canary" };
 
 // Réglages › WSL (benni-wsl draws the row and keeps the distro up; repeated there and in benni-settings).
 // On, and only on Windows: "This computer" is left out while it has no spaces, and the header's + makes a
-// space on the WSL machine (herdr-wsl's mods/wsl/config.json `machine`, default `wsl`) while it's ready.
+// space on the WSL machine (shared("benni.wsl.machine"), published by benni-wsl; default `wsl`) while it's ready.
 const WSL_OPTION_KEY = "benni.wsl";
+const WSL_MACHINE_KEY = "benni.wsl.machine";
 const WSL_BLOCK_ID = "wsl";
 const wslOptionOn = () => shared(WSL_OPTION_KEY) === true && window()?.platform === "windows";
 
@@ -351,11 +352,10 @@ export default class Spaces extends View {
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
     this.syncingWorkspaces = new Set(); // machineKeys whose file is being read
     this.workspacesReady = {}; // machineKey -> its layout was ready at the last reload
-    this.wslMachine = "wsl";
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     if (!checking()) {
-      this.followWslOption(cx);
+      this.followWslOption();
       this.reloadWorkspaces(cx);
       cx.timer.every(WORKSPACES_RELOAD, (cx) => this.reloadWorkspaces(cx));
       // A machine that comes back is read at once, not at the next reload.
@@ -371,12 +371,8 @@ export default class Spaces extends View {
   }
 
   // The WSL row's block follows the option: a layout update or reset can bring back the file's `hidden`.
-  followWslOption(cx) {
+  followWslOption() {
     run(wslOptionOn() ? "layout.show" : "layout.hide", { id: WSL_BLOCK_ID });
-    cx.spawn(async (cx) => {
-      try { this.wslMachine = JSON.parse((await readTextFile(`${appHome()}/mods/wsl/config.json`)) ?? "{}").machine || this.wslMachine; } catch {}
-      cx.notify();
-    });
   }
 
   // With the WSL option on and no space left on this computer, its group goes: WSL is where spaces are.
@@ -388,7 +384,8 @@ export default class Spaces extends View {
   newSpaceTarget() {
     const machine = spaces().find((s) => s.active)?.machine ?? null;
     if (machine || !wslOptionOn()) return machine;
-    return machines().some((m) => m.name === this.wslMachine && m.layout === "ready") ? this.wslMachine : null;
+    const wslMachine = shared(WSL_MACHINE_KEY) ?? "wsl";
+    return machines().some((m) => m.name === wslMachine && m.layout === "ready") ? wslMachine : null;
   }
 
   // Notifies once per new commit on GitHub; a layout installed by hand (no recorded commit) is never nagged.

@@ -34,12 +34,26 @@ async function readLatestCommit(branch) {
 }
 
 // Réglages › WSL, repeated in benni-spaces and benni-wsl: on (and only on Windows), the sidebar's WSL row
-// (layout block "wsl", mod benni-wsl) shows and keeps the distro up, and new spaces go to WSL.
+// (layout block "wsl", mod benni-wsl) shows and keeps the distro up, and new spaces go to WSL. Turning it on
+// with no WSL machine yet starts benni-wsl's setup-wsl.ps1 as the hc terminal `wsl-setup`; benni-wsl follows it.
 const WSL_OPTION_KEY = "benni.wsl";
+const WSL_SETUP_KEY = "benni.wsl.setup"; // { phase: "running" | "failed" | "done", error, at }
+const WSL_SETUP_TERMINAL = "wsl-setup";
 const WSL_BLOCK_ID = "wsl";
 const WSL_KEEPALIVE = "wsl-keepalive";
-const WSL_PROJECT = "github.com/emoss08/herdr-wsl";
+const wslConfigPath = () => `${appHome()}/benni/wsl.json`;
 const onWindows = () => window()?.platform === "windows";
+
+// powershell.exe (Windows PowerShell 5.1, always there) runs it as an hc terminal: an exec child would die
+// with a mod reload, and installing sshd can take minutes. Machine, port and distro come from benni/wsl.json.
+function wslSetupCommand(config) {
+  return ["run", "--bg", "--no-parent", "--no-notify", "--name", WSL_SETUP_TERMINAL, "--",
+    "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}/mods/benni-wsl/setup-wsl.ps1`,
+    "-Yes", "-ConfigFile", wslConfigPath(),
+    ...(config.machine ? ["-Machine", String(config.machine)] : []),
+    ...(config.port ? ["-Port", String(config.port)] : []),
+    ...(config.distro ? ["-Distro", String(config.distro)] : [])];
+}
 
 // benni-spaces names the machine whose workspace tab was right-clicked here.
 const SETTINGS_MACHINE_KEY = "benni.settings.machine";
@@ -96,12 +110,12 @@ export default class Settings extends View {
     setShared(SETTINGS_MACHINE_KEY, null);
     this.machineList = []; // hc machine ls, without temporary machines
     this.saveError = "";
-    this.wslMachine = "wsl"; // herdr-wsl's mods/wsl/config.json `machine`
+    this.wslConfig = { machine: "wsl" }; // benni/wsl.json, written by setup-wsl.ps1
     this.handle.focus();
     if (checking()) return;
     this.reloadWorkspaces(cx);
     this.listMachines(cx);
-    this.readWslMachine(cx);
+    this.readWslConfig(cx);
     this.checkForUpdate(cx);
     this.resumeRunningInstall(cx);
   }
@@ -281,19 +295,42 @@ export default class Settings extends View {
     }, cx);
   }
 
-  readWslMachine(cx) {
-    cx.spawn(async (cx) => {
-      try { this.wslMachine = JSON.parse((await readTextFile(`${appHome()}/mods/wsl/config.json`)) ?? "{}").machine || this.wslMachine; } catch {}
-      cx.notify();
-    });
+  async readWslConfig(cx) {
+    try { this.wslConfig = { machine: "wsl", ...JSON.parse((await readTextFile(wslConfigPath())) ?? "{}") }; } catch {}
+    cx?.notify();
   }
 
-  // Off, the row hides and the keepalive ends: the hidden row's timers stop it too, but the row may never have run.
+  // On: the row shows, and with no WSL machine yet WSL is prepared. Off: the row hides and the keepalive ends
+  // (the hidden row's timers stop it too, but the row may never have run). The machine and sshd stay.
   setWslOption(on, cx) {
     setShared(WSL_OPTION_KEY, on);
     run(on ? "layout.show" : "layout.hide", { id: WSL_BLOCK_ID });
     if (!on) hc(["kill", WSL_KEEPALIVE]).catch(() => {});
+    if (on) {
+      cx.spawn(async (cx) => {
+        await this.readWslConfig();
+        const listed = await hc(["machine", "ls", "--json"]).catch(() => null);
+        let known = false;
+        try { known = (JSON.parse(listed.stdout).machines ?? []).some((m) => m.name === this.wslConfig.machine); } catch {}
+        if (!known) this.startWslSetup(cx);
+        cx.notify();
+      });
+    }
     cx.notify();
+  }
+
+  // Idempotent: steps already done are skipped. A finished run's terminal is removed first, its name reused.
+  startWslSetup(cx) {
+    if (shared(WSL_SETUP_KEY)?.phase === "running") return;
+    setShared(WSL_SETUP_KEY, { phase: "running", at: Date.now() });
+    cx.spawn(async (cx) => {
+      await this.readWslConfig();
+      await hc(["rm", WSL_SETUP_TERMINAL]).catch(() => {});
+      const started = await hc(wslSetupCommand(this.wslConfig))
+        .catch((error) => ({ code: -1, stderr: String(error?.message ?? error) }));
+      if (started.code !== 0) setShared(WSL_SETUP_KEY, { phase: "failed", error: started.stderr?.trim() || `hc run a échoué (code ${started.code})` });
+      cx.notify();
+    });
   }
 
   setEnabled(enabled, cx) {
@@ -408,11 +445,19 @@ export default class Settings extends View {
   wslSection(t) {
     const available = onWindows();
     const on = available && shared(WSL_OPTION_KEY) === true;
-    const machine = machines().find((m) => m.name === this.wslMachine);
-    const steps = [
-      `1. Sous Windows, clone ${WSL_PROJECT} et lance setup.ps1 : il installe un serveur ssh dans la distribution, une clé et la machine Herdr « wsl ».`,
-      "2. setup.ps1 bascule sur son layout main-wsl : reviens sur benni (layout.switch benni), puis active l'option ci-dessus.",
-      "3. Pour remplacer les spaces PowerShell nus par des spaces WSL : \"redirect_local\": true dans mods/wsl/config.json.",
+    const name = this.wslConfig.machine;
+    const machine = machines().find((m) => m.name === name);
+    const setup = shared(WSL_SETUP_KEY);
+    const running = setup?.phase === "running";
+    const state = running ? ["Préparation de WSL… (installer sshd peut prendre quelques minutes)", t.muted]
+      : setup?.phase === "failed" ? [`Préparation échouée : ${setup.error}`, t.blocked]
+      : machine ? [`Machine ${name} : ${machine.layout === "ready" ? "connectée" : machine.layout === "loading" ? "en connexion" : "hors ligne"}.`, t.dim]
+      : [`Machine ${name} absente.`, t.dim];
+    const port = this.wslConfig.port ?? 2222;
+    const prepares = [
+      `un serveur OpenSSH dans la distribution${this.wslConfig.distro ? ` ${this.wslConfig.distro}` : " par défaut"}, installé en root, sur 127.0.0.1:${port} seulement et par clé seulement ;`,
+      "la clé ~/.ssh/herdr_wsl_ed25519, sans phrase de passe (Herdr se connecte seul), acceptée depuis ce PC seulement ;",
+      `une entrée « Host ${name} » dans ~/.ssh/config et la machine Herdr ${name}.`,
     ];
     return v_flex().gap(14)
       .when(!available, (el) => el.child(div().w_full().px(10).py(6).rounded(7).bg(t.raised).border_1().border_color(t.border)
@@ -425,11 +470,14 @@ export default class Settings extends View {
         .child(available
           ? this.toggle("wsl-enabled", on, t, (_e, cx) => this.setWslOption(!on, cx))
           : h_flex().id("wsl-enabled").w(34).h(20).p(2).flex_none().rounded(10).bg(t.input).child(div().size(16).rounded(8).bg("#ffffff"))))
-      .when(available, (el) => el.child(div().w_full().text_size(11.5).text_color(machine ? t.dim : t.blocked)
-        .child(machine ? `Machine ${this.wslMachine} : ${machine.layout === "ready" ? "connectée" : machine.layout === "loading" ? "en connexion" : "hors ligne"}.` : `Machine ${this.wslMachine} absente : lance setup.ps1 d'abord.`)))
+      .when(on, (el) => el.child(h_flex().gap(10).items_center()
+        .child(div().flex_1().min_w(0).text_size(11.5).text_color(state[1]).child(state[0]))
+        .when(!running, (el) => el.child(this.textButton("wsl-setup", setup?.phase === "failed" ? "Réessayer" : "Préparer à nouveau", setup?.phase === "failed", t, (_e, cx) => this.startWslSetup(cx))))))
       .child(v_flex().gap(4).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
-        .child(div().text_size(12).font_medium().text_color(t.foreground).child("Mise en place (une fois)"))
-        .children(steps.map((step) => div().w_full().text_size(11.5).text_color(t.muted).child(step))));
+        .child(div().text_size(12).font_medium().text_color(t.foreground).child("À l'activation, si la machine n'existe pas, Herdr prépare :"))
+        .children(prepares.map((line) => div().w_full().text_size(11.5).text_color(t.muted).child(`· ${line}`)))
+        .child(div().w_full().pt(4).text_size(11.5).text_color(t.dim)
+          .child("Autre port, distribution ou nom : port, distro, machine dans benni/wsl.json, puis « Préparer à nouveau ». Pour remplacer les spaces PowerShell nus par des spaces WSL : \"redirect_local\": true dans ce fichier.")));
   }
 
   channelChoice(channel, title, detail, t) {
