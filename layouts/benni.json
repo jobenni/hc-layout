@@ -5,6 +5,112 @@
     "version": "0.1.11"
   },
   "type": "row",
+  "options": {
+    "pane_gaps": {
+      "kind": "choice",
+      "label": "Écart entre les panes",
+      "description": "L'espace autour et entre les panes.",
+      "default": "8",
+      "choices": [
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "12",
+          "label": "12"
+        }
+      ],
+      "set": {
+        "4": {
+          "work-body": {
+            "padding": 4,
+            "gap": 4
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 4
+              }
+            }
+          }
+        },
+        "12": {
+          "work-body": {
+            "padding": 12,
+            "gap": 12
+          },
+          "main": {
+            "content": {
+              "pane": {
+                "gap": 12
+              }
+            }
+          }
+        }
+      }
+    },
+    "veil": {
+      "kind": "choice",
+      "label": "Panes inactifs",
+      "description": "À quel point les panes sans le clavier s'estompent.",
+      "default": "light",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Nets"
+        },
+        {
+          "value": "light",
+          "label": "Estompés"
+        },
+        {
+          "value": "strong",
+          "label": "Très estompés"
+        }
+      ],
+      "set": {
+        "off": {
+          "main": {
+            "content": {
+              "pane": {
+                "veil": 0
+              }
+            }
+          }
+        },
+        "strong": {
+          "main": {
+            "content": {
+              "pane": {
+                "veil": 0.35
+              }
+            }
+          }
+        }
+      }
+    },
+    "space_marks": {
+      "kind": "choice",
+      "label": "Marque des spaces",
+      "description": "Comment les spaces se distinguent dans la barre latérale.",
+      "default": "letter",
+      "choices": [
+        {
+          "value": "letter",
+          "label": "Lettre"
+        },
+        {
+          "value": "color",
+          "label": "Couleur"
+        }
+      ]
+    }
+  },
   "children": [
     {
       "id": "sidebar",
@@ -85,11 +191,12 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "pane"
+                      "mod": "sheet-pane"
                     },
                     "reveal": "always",
-                    "height": 30,
-                    "position": "top"
+                    "height": 32,
+                    "position": "top",
+                    "program_background": true
                   },
                   "background": "background",
                   "border": {
@@ -100,8 +207,18 @@
                     "width": 1,
                     "color": "accent"
                   },
-                  "radius": 10,
+                  "focus_lone": false,
+                  "corners": {
+                    "radii": [
+                      10,
+                      10,
+                      10,
+                      10
+                    ],
+                    "outside": "canvas"
+                  },
                   "gap": 8,
+                  "veil": 0.15,
                   "lone": true
                 }
               },
@@ -122,7 +239,8 @@
                   "edge": "top",
                   "align": "end"
                 }
-              ]
+              ],
+              "background": "canvas"
             },
             {
               "id": "panel",

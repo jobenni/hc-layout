@@ -5,7 +5,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates } from "herdr";
+import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates, layoutOptions, settings } from "herdr";
 import { machineKey } from "./machine-files.js";
 import { forgeOf, checksSummary } from "./forge.js";
 import { DEFAULT_WORKSPACE, readWorkspaces, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
@@ -95,10 +95,14 @@ const ROW_RADIUS = 7;
 const CARD_RADIUS = 10;
 const SECTION_TITLE_HEIGHT = 28;
 const SECTION_TITLE_INSET = 16;
+// The session cards grow with their count up to this share of the sidebar, then scroll, so the spaces keep the rest.
+const SESSION_CARDS_MAX_SHARE = 0.5;
+const SESSION_CARDS_MAX_HEIGHT_UNMEASURED = 400;
 const ICON_BUTTON = 22;
 // A space's avatar column: nested rows hang a 1px guide from its center.
 const SPACE_ROW_PADDING = 8;
 const SPACE_AVATAR = 18;
+const SPACE_DOT = 9;
 const SPACE_GAP = 9;
 const AVATAR_GUIDE_X = SPACE_ROW_PADDING + SPACE_AVATAR / 2;
 const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };
@@ -1155,12 +1159,16 @@ export default class Spaces extends View {
       .sort((x, y) => since(y) - since(x));
   }
 
+  // A space's letter on its color, or only a dot of its color when Réglages › Apparence › Marque des spaces says so.
   spaceMark(spaceId, name, size) {
     if (isRoutinesSpace(spaceId)) return routinesMark(size, theme());
     const color = (shared("space.colors") ?? {})[spaceId] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? theme()[color]);
-    return h_flex().size(size).flex_none().rounded(4).bg(fill).items_center().justify_center()
-      .text_size(size * 0.6).font_bold().text_color("#ffffff").child([...(name ?? "")][0]?.toUpperCase() ?? "?");
+    if (layoutOptions().space_marks === "color") {
+      return h_flex().size(size).flex_none().items_center().justify_center().child(div().size(SPACE_DOT).rounded(3).bg(fill));
+    }
+    return h_flex().size(size).flex_none().rounded(5).bg(fill).items_center().justify_center()
+      .text_size(size * 0.58).font_bold().text_color("#ffffff").child([...(name ?? "")][0]?.toUpperCase() ?? "?");
   }
 
   // A session above the spaces, tinted by its status: what it is, why it waits (blocked), its ticket, where it runs.
@@ -1312,18 +1320,35 @@ export default class Spaces extends View {
   railSessions(sections, t) {
     const cells = sections.flatMap(([section, list]) => list.map((a) => this.railSessionCell(a, section, t)));
     if (cells.length === 0) return null;
-    return v_flex().flex_none().pt(6)
-      .child(v_flex().id("rail-sessions").max_h(320).gap(6).items_center().overflow_y_scrollbar().children(cells))
-      .child(div().mx(10).mt(8).h(1).bg(t.border));
+    return v_flex().flex_none().max_h(this.sessionCardsMaxHeight()).pt(6)
+      .child(v_flex().id("rail-sessions").flex_1().min_h(0).gap(6).items_center().overflow_y_scrollbar().children(cells))
+      .child(div().flex_none().mx(10).mt(8).h(1).bg(t.border));
   }
 
   // A list of session cards above the spaces, under its title and count.
-  cardSection(id, label, tint, list, maxHeight, t, { urgent = false } = {}) {
+  cardSection(label, tint, list, t, { urgent = false } = {}) {
     const sp = spaces(), ps = panes();
     return v_flex().flex_none().pb(8)
       .child(sectionTitle(label, t, { count: list.length, tint, urgent }))
-      .child(v_flex().id(`${id}-list`).max_h(maxHeight).px(8).gap(6).overflow_y_scrollbar()
-        .children(list.map((a) => this.sessionCard(a, this.sessionPlace(a, sp, ps), t))));
+      .child(v_flex().px(8).gap(6).children(list.map((a) => this.sessionCard(a, this.sessionPlace(a, sp, ps), t))));
+  }
+
+  // Needs you, En cours and Au repos in one list that scrolls once it reaches its share of the sidebar.
+  sessionCards(blocked, working, resting, t) {
+    const sections = [
+      blocked.length > 0 && this.cardSection("Needs you", t.blocked, blocked, t, { urgent: true }),
+      working.length > 0 && this.cardSection("En cours", t.working, working, t),
+      resting.length > 0 && this.cardSection("Au repos", t.idle ?? t.dim, resting, t),
+    ].filter(Boolean);
+    // Straight in the sidebar's column the scroll area would stretch to its cap: a content-sized box holds it.
+    return v_flex().flex_none()
+      .child(v_flex().id("session-cards").max_h(this.sessionCardsMaxHeight()).overflow_y_scrollbar().children(sections));
+  }
+
+  // A percentage max height would hold the list at its cap even when a few cards need less, so the cap is measured.
+  sessionCardsMaxHeight() {
+    if (!this.sidebarHeight) return SESSION_CARDS_MAX_HEIGHT_UNMEASURED;
+    return Math.floor(this.sidebarHeight / settings().zoom * SESSION_CARDS_MAX_SHARE);
   }
 
   terminalRow(p, indent, t, guideX = null) {
@@ -1729,9 +1754,6 @@ export default class Spaces extends View {
     const folded = this.foldedSpaces.has(w.id);
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -1780,7 +1802,7 @@ export default class Spaces extends View {
           .gap(tree ? SESSION_GAP : SPACE_GAP)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_ICON_INDENT).child(h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))))
-          .when(!tree, el => el.child(h_flex().size(SPACE_AVATAR).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+          .when(!tree, el => el.child(this.spaceMark(w.id, w.name, SPACE_AVATAR)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).when(on, (name) => name.font_medium()).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded && sessions.length > 0, (el) => el.child(this.sessionCounters(w, sessions, t)))
@@ -1850,10 +1872,9 @@ export default class Spaces extends View {
     const hasCards = blocked.length + working.length + resting.length > 0;
     const railSessions = collapsed ? this.railSessions([["Needs you", blocked], ["En cours", working], ["Au repos", resting]], t) : null;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+      .on_size_change(({ height }, cx) => { if (height !== this.sidebarHeight) { this.sidebarHeight = height; cx.notify(); } })
       .when(Boolean(railSessions), (el) => el.child(railSessions))
-      .when(!collapsed && blocked.length > 0, (el) => el.child(this.cardSection("needs-you", "Needs you", t.blocked, blocked, 260, t, { urgent: true })))
-      .when(!collapsed && working.length > 0, (el) => el.child(this.cardSection("working", "En cours", t.working, working, 300, t)))
-      .when(!collapsed && resting.length > 0, (el) => el.child(this.cardSection("resting", "Au repos", t.idle ?? t.dim, resting, 260, t)))
+      .when(!collapsed && hasCards, (el) => el.child(this.sessionCards(blocked, working, resting, t)))
       .when(!collapsed && hasCards, (el) => el.child(div().flex_none().h(1).mx(SECTION_TITLE_INSET).mt(2).mb(6).bg(t.border)))
       .child(h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(2).items_center()
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
