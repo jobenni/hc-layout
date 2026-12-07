@@ -77,16 +77,54 @@ const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const RAIL_CELL = 32;
 const RAIL_SESSION_CELL = 32;
 const RAIL_SESSION_AVATAR = 18;
-// Session rows line up with the space row above: icon under its avatar column, name under its name.
+// Session rows line up with the space row above: icon under its name, the guide under its avatar.
 const SESSION_ICON = 14;
 const SESSION_GAP = 8;
 const SESSION_INDENT = 35;
 const WORKTREE_ICON_INDENT = SESSION_INDENT - 8;
 const NESTED_SESSION_INDENT = SESSION_INDENT + SESSION_ICON + SESSION_GAP;
 const sessionIndent = (tree) => (tree ? NESTED_SESSION_INDENT : SESSION_INDENT);
+// A worktree row's sessions hang from its branch icon.
+const WORKTREE_GUIDE_X = SESSION_INDENT + SESSION_ICON / 2;
+const sessionGuide = (tree) => (tree ? WORKTREE_GUIDE_X : AVATAR_GUIDE_X);
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
+// The sidebar's one look: color only says a status, everything else is neutral type and hairlines.
+const ROW_RADIUS = 7;
+const CARD_RADIUS = 10;
+const SECTION_TITLE_HEIGHT = 28;
+const SECTION_TITLE_INSET = 16;
+const ICON_BUTTON = 22;
+// A space's avatar column: nested rows hang a 1px guide from its center.
+const SPACE_ROW_PADDING = 8;
+const SPACE_AVATAR = 18;
+const SPACE_GAP = 9;
+const AVATAR_GUIDE_X = SPACE_ROW_PADDING + SPACE_AVATAR / 2;
+const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };
+// A card's status bar runs down its left edge, inside the border; the content starts past it.
+const CARD_STATUS_BAR_X = 5;
+const CARD_PADDING_LEFT = 12;
+
+function countPill(count, t, tint = null) {
+  return div().h(16).min_w(16).px(5).flex_none().rounded_full().flex().items_center().justify_center()
+    .text_size(10).font_semibold().bg(tint ? tint + "26" : t.hover).text_color(tint ?? t.muted).child(String(count));
+}
+
+// "● Needs you 2": a status section's dot, its label, its count (tinted when urgent).
+function sectionTitle(label, t, { count = null, tint = null, urgent = false } = {}) {
+  return h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(7).items_center()
+    .when(Boolean(tint), (el) => el.child(div().size(6).flex_none().rounded_full().bg(tint)))
+    .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(label))
+    .when(count !== null, (el) => el.child(countPill(count, t, urgent ? tint : null)));
+}
+
+const iconButton = (id, icon, tooltip, t) => h_flex().id(id).size(ICON_BUTTON).flex_none().items_center().justify_center().rounded(6)
+  .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+  .tooltip(tooltip).child(svg(icon).size(14));
+
+// The thread from a space's (or a routine's) avatar down through the sessions nested under it.
+const nestingGuide = (x, height, t) => div().absolute().left(x).top(0).w(1).h(height).bg(t.dim + "66");
 const routinesMark = (size, t) => h_flex().size(size).flex_none().rounded(5).bg(t.raised).items_center().justify_center()
   .child(svg("mods/workspace-chrome/clock.svg").size(size * 0.67).text_color(t.muted));
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
@@ -125,10 +163,12 @@ const openRoutinesScreen = (machine, routineId = null) => {
 };
 const ROUTINES_LIST_MAX_HEIGHT = 260;
 // A routine's sessions line up under its name: the row's padding, then its icon and gap.
+// The routine's icon sits in an avatar-sized box, so routines and spaces share one column.
 const ROUTINE_ROW_PADDING = 8;
-const ROUTINE_ICON = 12;
-const ROUTINE_GAP = 7;
+const ROUTINE_ICON = 18;
+const ROUTINE_GAP = 9;
 const ROUTINE_SESSION_INDENT = ROUTINE_ROW_PADDING + ROUTINE_ICON + ROUTINE_GAP;
+const ROUTINE_GUIDE_X = ROUTINE_ROW_PADDING + ROUTINE_ICON / 2;
 const DAY_NAMES = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 const MONTH_NAMES = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 // "14:05" today, "demain 09:00", "lun. 09:00" within the week, else "3 déc.".
@@ -631,10 +671,11 @@ export default class Spaces extends View {
       return railCell(this.workspaceDropTarget(tab, machine, ws).w(RAIL_CELL).h(22).justify_center()
         .text_size(10).font_bold().text_color(selected ? t.foreground : t.dim).child([...ws.name].slice(0, 2).join("").toUpperCase()));
     }
-    return this.workspaceDropTarget(tab, machine, ws).h(24).px(8).gap(5)
+    return this.workspaceDropTarget(tab, machine, ws).h(24).flex_grow(1).flex_shrink_0().justify_center().px(10).gap(6)
       .text_size(11.5).font_semibold().text_color(selected ? t.foreground : t.muted)
+      .when(selected, (el) => el.shadow_xs())
       .child(ws.name)
-      .child(div().text_size(10.5).text_color(t.dim).child(String(rows.length)))
+      .child(div().text_size(10.5).font_medium().text_color(t.dim).child(String(rows.length)))
       .when(holdsActiveSpace && !selected, (el) => el.child(div().size(5).rounded_full().flex_none().bg(t.accent)));
   }
 
@@ -644,7 +685,10 @@ export default class Spaces extends View {
     const shown = this.shownWorkspace(machine);
     const tabs = store.list.map((ws) => this.workspaceTab(machine, ws, rows.filter((r) => r.ws === ws.id), ws.id === shown, t, collapsed));
     if (collapsed) return v_flex().flex_none().gap(2).pb(6).children(tabs);
-    return h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_none().h(32).px(8).gap(2).items_center().overflow_x_scroll().children(tabs);
+    // A segmented control: the tabs share one hairline track.
+    return h_flex().flex_none().h(36).px(8).items_center()
+      .child(h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_1().min_w(0).h(30).p(2).gap(2).items_center().rounded(9)
+        .border_1().border_color(t.border).overflow_x_scroll().children(tabs));
   }
 
   // A machine's routines, each with the sessions of the tabs its runs opened in the Routines space ("<routine> · HH:MM");
@@ -678,21 +722,26 @@ export default class Spaces extends View {
     const status = isRunning ? div().text_color(t.working).child("en cours")
       : !routine.enabled ? div().child("désactivée")
       : nextRun ? div().child(nextRunText(nextRun)) : div().child("—");
-    return h_flex().id(`routine-row-${machineKey(machine) || "local"}-${routine.id}`).h(26).flex_none().px(ROUTINE_ROW_PADDING).gap(ROUTINE_GAP).items_center().rounded(7)
+    const tint = isRunning ? t.working : t.accent;
+    const mark = h_flex().size(ROUTINE_ICON).flex_none().rounded(5).items_center().justify_center()
+      .bg(routine.enabled || isRunning ? tint + "1f" : t.hover)
+      .child(isRunning
+        ? svg("mods/workspace-chrome/spinner.svg").size(11).text_color(t.working).spin(900)
+        : svg("mods/workspace-chrome/clock.svg").size(11).text_color(routine.enabled ? t.accent : t.dim));
+    return h_flex().id(`routine-row-${machineKey(machine) || "local"}-${routine.id}`).h(28).flex_none().px(ROUTINE_ROW_PADDING).gap(ROUTINE_GAP).items_center().rounded(ROW_RADIUS)
       .cursor_pointer().hover((s) => s.bg(t.hover))
       .tooltip(routine.description ? `${routine.name} · ${routine.description}` : routine.name)
       .on_click(() => openRoutinesScreen(machine, routine.id))
-      .child(isRunning
-        ? svg("mods/workspace-chrome/spinner.svg").size(ROUTINE_ICON).flex_none().text_color(t.working).spin(900)
-        : svg("mods/workspace-chrome/clock.svg").size(ROUTINE_ICON).flex_none().text_color(routine.enabled ? t.muted : t.dim))
+      .child(mark)
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
       .child(status.flex_none().text_size(11).text_color(isRunning ? t.working : t.dim));
   }
 
-  routineSessionRows({ agents: agentList, terminals: terminalList }, t) {
+  // `guideX`: where the guide hangs, under the routine's mark; null under "Autres sessions", which has no mark.
+  routineSessionRows({ agents: agentList, terminals: terminalList }, t, guideX = ROUTINE_GUIDE_X) {
     return [
-      ...agentList.map((a) => this.agentRow(a, ROUTINE_SESSION_INDENT, t)),
-      ...terminalList.map((p) => this.terminalRow(p, ROUTINE_SESSION_INDENT, t)),
+      ...agentList.map((a) => this.agentRow(a, ROUTINE_SESSION_INDENT, t, guideX)),
+      ...terminalList.map((p) => this.terminalRow(p, ROUTINE_SESSION_INDENT, t, guideX)),
     ];
   }
 
@@ -701,7 +750,7 @@ export default class Spaces extends View {
   routinesSection(machine, t, { maxHeight = null } = {}) {
     const store = routinesStoreOf(machine);
     const groups = this.routineGroups(machine);
-    const otherRows = this.routineSessionRows(groups.others, t);
+    const otherRows = this.routineSessionRows(groups.others, t, null);
     if (!groups.routines.length && !otherRows.length) return null;
     const key = machineKey(machine) || "local";
     const folded = this.foldedRoutineGroups.has(machineKey(machine));
@@ -711,23 +760,20 @@ export default class Spaces extends View {
       this.routineRow(machine, routine, running.has(routine.id), nextRuns[routine.id], t),
       ...this.routineSessionRows(sessions, t),
     ]);
-    const othersTitle = h_flex().id(`routines-others-${key}`).h(22).flex_none().px(ROUTINE_ROW_PADDING).items_center()
-      .text_size(11).text_color(t.dim).child("Autres sessions");
-    const list = v_flex().id(`routines-list-${key}`).flex_none().gap(1)
+    const othersTitle = h_flex().id(`routines-others-${key}`).h(24).flex_none().px(ROUTINE_ROW_PADDING).items_center()
+      .text_size(11).font_medium().text_color(t.dim).child("Autres sessions");
+    const list = v_flex().id(`routines-list-${key}`).flex_none()
       .when(maxHeight !== null, (el) => el.max_h(maxHeight).overflow_y_scrollbar())
       .children(otherRows.length ? [...rows, othersTitle, ...otherRows] : rows);
-    const foldToggle = h_flex().id(`routines-fold-${key}`).flex_none().size(22).rounded(4).items_center().justify_center()
-      .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(folded ? "Déplier" : "Replier")
-      .on_click((_e, cx) => { cx.stop_propagation(); this.toggleRoutineGroupFold(machine, cx); })
-      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(14));
-    return v_flex().id(`routines-${key}`).flex_none().pb(folded ? 6 : 12)
-      .child(h_flex().id(`routines-title-${key}`).h(24).flex_none().pl(8).gap(6).items_center().rounded(6)
-        .text_size(11).font_medium().text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+    const foldToggle = iconButton(`routines-fold-${key}`, `mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`, folded ? "Déplier" : "Replier", t)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.toggleRoutineGroupFold(machine, cx); });
+    return v_flex().id(`routines-${key}`).flex_none().pb(folded ? 4 : 10)
+      .child(h_flex().id(`routines-title-${key}`).h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET - 8).gap(7).items_center().rounded(ROW_RADIUS)
+        .text_size(11).font_semibold().text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip(`Ouvrir les routines de ${machine ?? "cet ordinateur"}`)
         .on_click(() => openRoutinesScreen(machine))
         .child("Routines")
-        .child(div().px(5).h(15).rounded(4).bg(t.accent + "26").text_size(10.5).font_semibold().text_color(t.accent).flex().items_center().child(String(groups.routines.length)))
+        .child(countPill(groups.routines.length, t))
         .when(folded && running.size > 0, (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .child(div().flex_1())
         .child(foldToggle))
@@ -829,29 +875,31 @@ export default class Spaces extends View {
 
   agentStatus(t, status) {
     if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
-    if (status === "blocked") return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+    if (status === "blocked") return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().loop("opacity", BLOCKED_PULSE).child("!");
     if (status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
     return div().size(7).mx(3).flex_none().rounded(4).bg(status === "done" ? (t.done ?? t.dim) : t.dim + "00");
   }
 
-  agentRow(a, indent, t) {
+  agentRow(a, indent, t, guideX = null) {
     const pic = agentIcon(a.program, SESSION_ICON, t.foreground, this.bots[this.botPlaces?.get(a.address)] === true);
     const since = this.changed[a.address]?.at;
     const quiet = a.status === "idle" && !a.focused;
     return h_flex()
       .id(`space-agent-${a.address}`)
+      .relative()
       .pl(indent)
       .pr(8)
       .h(26)
       .flex_none()
       .gap(SESSION_GAP)
       .items_center()
-      .rounded(8)
+      .rounded(ROW_RADIUS)
       .text_size(12.5)
       .cursor_pointer()
       .when(a.focused, (el) => el.bg(t.selected))
       .when(!a.focused, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => showPane(a.pane))
+      .when(guideX !== null, (el) => el.child(nestingGuide(guideX, 26, t)))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_1().min_w(0).truncate().text_color(quiet ? t.muted : t.foreground).child(a.sessionName))
       .when(Boolean(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(Date.now() - since))))
@@ -1128,19 +1176,24 @@ export default class Spaces extends View {
     const pr = place.prKey ? this.pullRequests[place.prKey]?.pr ?? null : null;
     const lifecycle = place.key ? this.lifecycle[stepKey(place)] : null;
     const nextStep = this.nextStepButton(a, place, pr, ticket, t, detailIndent);
+    const urgent = a.status === "blocked";
     return v_flex()
       .id(`card-${a.address}`)
+      .relative()
       .flex_none()
-      .px(9)
-      .py(7)
+      .pl(CARD_PADDING_LEFT)
+      .pr(10)
+      .py(8)
       .gap(4)
-      .rounded(8)
+      .rounded(CARD_RADIUS)
       .border_1()
-      .border_color(tint + (a.focused ? "66" : "33"))
-      .bg(tint + (a.focused ? "22" : "0d"))
+      .border_color(a.focused ? tint + "80" : urgent ? tint + "40" : t.border)
+      .bg(urgent ? tint + "10" : t.surface)
+      .when(a.focused, (el) => el.shadow_sm())
       .cursor_pointer()
-      .hover((s) => s.bg(tint + "1c"))
+      .hover((s) => s.border_color(a.focused ? tint + "80" : tint + "55"))
       .on_click(() => showPane(a.pane))
+      .child(div().absolute().left(CARD_STATUS_BAR_X).top(9).bottom(9).w(2).rounded_full().bg(tint + (a.focused || urgent ? "" : "aa")))
       .child(h_flex().gap(SESSION_GAP).items_center()
         .child(this.spaceMark(a.space, a.space_name, 16))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(a.sessionName))
@@ -1265,35 +1318,35 @@ export default class Spaces extends View {
   }
 
   // A list of session cards above the spaces, under its title and count.
-  cardSection(id, label, tint, list, maxHeight, t) {
+  cardSection(id, label, tint, list, maxHeight, t, { urgent = false } = {}) {
     const sp = spaces(), ps = panes();
-    return v_flex().flex_none().pb(6)
-      .child(h_flex().h(31).pl(16).pr(10).gap(6).items_center().text_size(11.5)
-        .child(div().text_color(tint).font_medium().child(label))
-        .child(div().px(5).h(15).rounded(4).bg(tint + "26").text_size(10.5).font_semibold().text_color(tint).flex().items_center().child(String(list.length))))
+    return v_flex().flex_none().pb(8)
+      .child(sectionTitle(label, t, { count: list.length, tint, urgent }))
       .child(v_flex().id(`${id}-list`).max_h(maxHeight).px(8).gap(6).overflow_y_scrollbar()
         .children(list.map((a) => this.sessionCard(a, this.sessionPlace(a, sp, ps), t))));
   }
 
-  terminalRow(p, indent, t) {
+  terminalRow(p, indent, t, guideX = null) {
     const pic = agentIcon(p.program, SESSION_ICON, t.muted) ?? h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/terminal.svg").size(13).text_color(t.dim));
     const busy = !p.program?.shell;
     const name = terminalName(p);
     const folder = folderName(p.cwd);
     return h_flex()
       .id(`space-terminal-${p.pane}`)
+      .relative()
       .pl(indent)
       .pr(8)
       .h(24)
       .flex_none()
       .gap(SESSION_GAP)
       .items_center()
-      .rounded(8)
+      .rounded(ROW_RADIUS)
       .text_size(12)
       .cursor_pointer()
       .when(p.focused, (el) => el.bg(t.selected))
       .when(!p.focused, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => showPane(p.pane))
+      .when(guideX !== null, (el) => el.child(nestingGuide(guideX, 24, t)))
       .child(pic)
       .child(div().flex_1().min_w(0).truncate().text_color(p.focused || busy ? t.foreground : t.muted).child(name))
       .when(folder !== name, (el) => el.child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(folder)));
@@ -1508,7 +1561,7 @@ export default class Spaces extends View {
     const shownAgents = (r) => (this.foldedSpaces.has(r.w.id) ? [] : sessionsOf(r));
     const drawAll = (list) => list.flatMap((r) => [
       drawSpace(r),
-      ...shownAgents(r).map((a) => this.agentRow(a, sessionIndent(r.tree), t)),
+      ...shownAgents(r).map((a) => this.agentRow(a, sessionIndent(r.tree), t, sessionGuide(r.tree))),
     ]);
     const rowsUnder = (r) => shownAgents(r).length;
     const childIndexOf = (list, found) => found < 0 ? -1 : list.slice(0, found).reduce((n, r) => n + 1 + rowsUnder(r), 0);
@@ -1653,8 +1706,8 @@ export default class Spaces extends View {
         blocked && `${blocked} bloquée${blocked > 1 ? "s" : ""}`,
         list.length - working - blocked && `${list.length - working - blocked} au repos`,
       ].filter(Boolean).join(", ");
-      return h_flex().id(`space-sessions-${w.id}-${cli}`).flex_none().h(18).px(5).gap(3).rounded(4).items_center()
-        .bg(color + "22").text_size(10.5).font_semibold().text_color(color)
+      return h_flex().id(`space-sessions-${w.id}-${cli}`).flex_none().h(18).px(6).gap(3).rounded_full().items_center()
+        .bg(color + "1f").text_size(10.5).font_semibold().text_color(color)
         .tooltip(`${label} · ${list.length} session${list.length > 1 ? "s" : ""} : ${detail}`)
         .when(Boolean(program?.icon), (el) => el.child(agentIcon(program, 13, color)))
         .when(!program?.icon, (el) => el.child(label))
@@ -1663,12 +1716,13 @@ export default class Spaces extends View {
     }));
   }
 
+  // Only a space with sessions has something to fold.
   foldToggle(w, folded, t) {
-    return h_flex().id(`space-fold-${w.id}`).flex_none().size(22).rounded(4).items_center().justify_center()
+    return h_flex().id(`space-fold-${w.id}`).flex_none().size(20).rounded(5).items_center().justify_center()
       .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(folded ? "Déplier" : "Replier")
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.toggleSpaceFold(w.id, cx); })
-      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(14));
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12));
   }
 
   row({ w, i, g, tree, ws }, t, sessions = []) {
@@ -1681,11 +1735,11 @@ export default class Spaces extends View {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .px(SPACE_ROW_PADDING)
       .h(rowHeight({ tree }))
       .flex_none()
       .justify_center()
-      .rounded(8)
+      .rounded(ROW_RADIUS)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
@@ -1723,14 +1777,14 @@ export default class Spaces extends View {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(tree ? SESSION_GAP : 9)
+          .gap(tree ? SESSION_GAP : SPACE_GAP)
           .items_center()
           .when(Boolean(tree), el => el.pl(WORKTREE_ICON_INDENT).child(h_flex().size(SESSION_ICON).flex_none().items_center().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
+          .when(!tree, el => el.child(h_flex().size(SPACE_AVATAR).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).when(on, (name) => name.font_medium()).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded && sessions.length > 0, (el) => el.child(this.sessionCounters(w, sessions, t)))
-          .child(this.foldToggle(w, folded, t)),
+          .when(sessions.length > 0, (el) => el.child(this.foldToggle(w, folded, t))),
       );
   }
 
@@ -1753,9 +1807,9 @@ export default class Spaces extends View {
   // Herdr's own settings, with a dot when an app update is ready: the native footer that held it is not in this layout.
   herdrSettingsButton(t, collapsed) {
     const updateReady = div().size(6).rounded_full().bg(t.accent);
-    return h_flex().flex_none().border_t(1).border_color(t.border).px(8).pt(4).pb(8)
+    return h_flex().flex_none().border_t(1).border_color(t.border).px(8).pt(6).pb(8)
       .when(collapsed, (el) => el.px(0).justify_center())
-      .child(h_flex().id("herdr-settings").flex_1().h(28).px(8).gap(9).items_center().rounded(8).cursor_pointer()
+      .child(h_flex().id("herdr-settings").flex_1().h(28).px(SPACE_ROW_PADDING).gap(SPACE_GAP).items_center().rounded(ROW_RADIUS).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .when(collapsed, (el) => el.flex_none().relative().w(32).px(0).justify_center().tooltip("Settings"))
         .on_click(() => run("app.settings"))
@@ -1793,21 +1847,21 @@ export default class Spaces extends View {
     const working = this.agentsWithStatus("working").filter((a) => !isRoutineSession(a));
     const now = Date.now();
     const resting = this.agentsWithStatus(...RESTING_STATUSES).filter((a) => this.restedRecently(a, now) && !isRoutineSession(a));
+    const hasCards = blocked.length + working.length + resting.length > 0;
     const railSessions = collapsed ? this.railSessions([["Needs you", blocked], ["En cours", working], ["Au repos", resting]], t) : null;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .when(Boolean(railSessions), (el) => el.child(railSessions))
-      .when(!collapsed && blocked.length > 0, (el) => el.child(this.cardSection("needs-you", "Needs you", t.blocked, blocked, 260, t)))
+      .when(!collapsed && blocked.length > 0, (el) => el.child(this.cardSection("needs-you", "Needs you", t.blocked, blocked, 260, t, { urgent: true })))
       .when(!collapsed && working.length > 0, (el) => el.child(this.cardSection("working", "En cours", t.working, working, 300, t)))
       .when(!collapsed && resting.length > 0, (el) => el.child(this.cardSection("resting", "Au repos", t.idle ?? t.dim, resting, 260, t)))
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
+      .when(!collapsed && hasCards, (el) => el.child(div().flex_none().h(1).mx(SECTION_TITLE_INSET).mt(2).mb(6).bg(t.border)))
+      .child(h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(2).items_center()
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child(div().flex_1().child("Spaces")))
-        .when(!collapsed, el => el.child(div().id("space-fold-all").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(this.allSpacesFolded() ? "Tout déplier" : "Tout replier")
-          .on_click((_e, cx) => this.toggleAllSpacesFold(cx))
-          .child(svg(`mods/benni-spaces/chevrons-${this.allSpacesFolded() ? "up-down" : "down-up"}.svg`).size(14))))
-        .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => this.newSpaceOn(this.newSpaceTarget())).child(svg("mods/workspace-chrome/plus.svg").size(14))))
+        .when(!collapsed, el => el.child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child("Spaces")))
+        .when(!collapsed, el => el.child(iconButton("space-fold-all", `mods/benni-spaces/chevrons-${this.allSpacesFolded() ? "up-down" : "down-up"}.svg`, this.allSpacesFolded() ? "Tout déplier" : "Tout replier", t)
+          .on_click((_e, cx) => this.toggleAllSpacesFold(cx))))
+        .child(iconButton("space-new", "mods/workspace-chrome/plus.svg", "Nouveau space", t)
+          .on_click(() => this.newSpaceOn(this.newSpaceTarget()))))
       // With only this computer known, its routines and tabs stay above the list; otherwise each machine's sit under its header.
       .when(Boolean(thisComputerRoutines), (el) => el.child(div().px(8).flex_none().child(thisComputerRoutines)))
       .when(onlyThisComputer && readWorkspaces(null).enabled, (el) => el.child(this.workspaceTabs(null, this.lastRows, t, collapsed)))
