@@ -1159,7 +1159,7 @@ export default class Spaces extends View {
       .sort((x, y) => since(y) - since(x));
   }
 
-  // A space's letter on its color, or only a dot of its color when Réglages › Apparence › Marque des spaces says so.
+  // A space's letter on its color, or only a dot of its color when Settings › Look › Marque des spaces says so.
   spaceMark(spaceId, name, size) {
     if (isRoutinesSpace(spaceId)) return routinesMark(size, theme());
     const color = (shared("space.colors") ?? {})[spaceId] ?? "ansi6";
@@ -1345,7 +1345,7 @@ export default class Spaces extends View {
       .child(v_flex().id("session-cards").max_h(this.sessionCardsMaxHeight()).overflow_y_scrollbar().children(sections));
   }
 
-  // A percentage max height would hold the list at its cap even when a few cards need less, so the cap is measured.
+  // Half the sidebar, in the logical px max_h takes.
   sessionCardsMaxHeight() {
     if (!this.sidebarHeight) return SESSION_CARDS_MAX_HEIGHT_UNMEASURED;
     return Math.floor(this.sidebarHeight / settings().zoom * SESSION_CARDS_MAX_SHARE);
