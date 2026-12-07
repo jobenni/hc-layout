@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, run, readTextFile, appHome, checking, notify, window } from "herdr";
+import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, run, readTextFile, writeTextFile, appHome, checking, notify, window } from "herdr";
 import { machineOfKey } from "./machine-files.js";
 import { DEFAULT_WORKSPACE, WORKSPACES_CACHE_KEY, readWorkspaces, workspacesState, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
@@ -78,6 +78,23 @@ const INSTALL_POLL_INTERVAL = 1000;
 const INSTALL_GIVE_UP_AFTER = 10 * 60;
 
 const installLogPath = () => `${appHome()}/hc-layout-install.log`;
+
+// Windows has no nohup, and its bare bash is WSL's: there update-windows.ps1 does the same as an hc terminal,
+// which outlives the reload. Its old log is replaced first, so the poll never reads the previous run's exit.
+const WINDOWS_INSTALL_TERMINAL = "layout-install";
+
+async function startInstallOnWindows(branch) {
+  const logPath = installLogPath();
+  await writeTextFile(logPath, `install-start ${Math.floor(Date.now() / 1000)}\n`, await readTextFile(logPath));
+  await hc(["rm", WINDOWS_INSTALL_TERMINAL]).catch(() => {});
+  return hc(["run", "--bg", "--no-parent", "--no-notify", "--name", WINDOWS_INSTALL_TERMINAL, "--",
+    "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `${appHome()}/mods/benni-settings/update-windows.ps1`,
+    "-Repo", LAYOUT_REPO, "-Branch", branch, "-AppHome", appHome(), "-LogFile", logPath]);
+}
+
+const startInstall = (branch) => onWindows()
+  ? startInstallOnWindows(branch)
+  : exec("bash", ["-c", START_DETACHED, INSTALL_FROM_GITHUB, LAYOUT_REPO, branch, appHome()]);
 
 function parseInstallLog(text) {
   const startedAt = Number(/^install-start (\d+)$/m.exec(text ?? "")?.[1] ?? 0);
@@ -155,7 +172,7 @@ export default class Settings extends View {
     this.update = { ...this.update, phase: "installing", error: "" };
     cx.notify();
     cx.spawn(async (cx) => {
-      const result = await exec("bash", ["-c", START_DETACHED, INSTALL_FROM_GITHUB, LAYOUT_REPO, this.update.branch, appHome()])
+      const result = await startInstall(this.update.branch)
         .catch((error) => ({ code: -1, stdout: "", stderr: String(error?.message ?? error) }));
       if (result.code === 0) this.followInstall(cx);
       else this.update = { ...this.update, phase: "failed", error: result.stderr.trim() || `lancement impossible (code ${result.code})` };
