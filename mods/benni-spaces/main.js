@@ -1506,13 +1506,11 @@ export default class Spaces extends View {
     const sessionsOf = (r) => bySpace.get(r.w.id) ?? [];
     const drawSpace = (r) => (collapsed ? this.compact(r, t) : this.row(r, t, sessionsOf(r)));
     const shownAgents = (r) => (this.foldedSpaces.has(r.w.id) ? [] : sessionsOf(r));
-    const shownTerminals = (r) => (this.foldedSpaces.has(r.w.id) ? [] : terminalsBySpace.get(r.w.id) ?? []);
     const drawAll = (list) => list.flatMap((r) => [
       drawSpace(r),
       ...shownAgents(r).map((a) => this.agentRow(a, sessionIndent(r.tree), t)),
-      ...shownTerminals(r).map((p) => this.terminalRow(p, sessionIndent(r.tree), t)),
     ]);
-    const rowsUnder = (r) => shownAgents(r).length + shownTerminals(r).length;
+    const rowsUnder = (r) => shownAgents(r).length;
     const childIndexOf = (list, found) => found < 0 ? -1 : list.slice(0, found).reduce((n, r) => n + 1 + rowsUnder(r), 0);
     // One machine's spaces: all of them, or its selected tab's (else that tab's empty slot).
     const section = (m) => {
