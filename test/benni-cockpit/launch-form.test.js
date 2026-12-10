@@ -178,9 +178,14 @@ test("the dialog's worktree choice overrides the project's, both ways, and reach
   assert.equal(launchRequest({ id: "r5", project: projects[2], machine: "", brief: "Corriger", preview: made }).branch, "corriger");
 });
 
-test("the chosen skill travels in the request, apart from the brief, and none adds nothing", () => {
+test("the chosen skill, model and effort travel in the request, apart from the brief, and none adds nothing", () => {
   const shown = launchPreview({ project: projects[0], machine: "", brief: "Export CSV", ...where });
   const request = launchRequest({ id: "r6", project: projects[0], machine: "", brief: "Export CSV", preview: shown, skill: "/fix" });
   assert.deepEqual([request.skill, request.brief], ["/fix", "Export CSV"]);
   assert.equal("skill" in launchRequest({ id: "r7", project: projects[0], machine: "", brief: "Export CSV", preview: shown, skill: "" }), false);
+  const chosen = launchRequest({ id: "r8", project: projects[0], machine: "", brief: "Export CSV", preview: shown, model: "opus", effort: "max" });
+  assert.equal(chosen.model, "opus");
+  assert.equal(chosen.effort, "max");
+  const unset = launchRequest({ id: "r9", project: projects[0], machine: "", brief: "Export CSV", preview: shown, model: "", effort: "" });
+  assert.equal("model" in unset || "effort" in unset, false);
 });

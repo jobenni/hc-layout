@@ -8,7 +8,7 @@ import { tasksCache, changeTasks } from "./tasks-store.js";
 import { createTask } from "./tasks.js";
 import { topOfGroup, writeFailureText } from "./tasks-view.js";
 import { addRequest } from "./task-operations.js";
-import { randomUuid, worktreeFolder } from "./launch-plan.js";
+import { randomUuid, worktreeFolder, LAUNCH_MODELS, LAUNCH_EFFORTS, claudeChoice } from "./launch-plan.js";
 import { checkout, localBranches, folderExists } from "./git-ops.js";
 import { REQUESTS_KEY, LAUNCHES_KEY, LAUNCH_SHOWN_KEY, worktreesDirectory, repoNameOf } from "./launcher.js";
 import {
@@ -54,8 +54,8 @@ function focusedPlace() {
 }
 
 /**
- * « + Claude » (role "launch", a 600 by 580 dialog): a project, its machine, worktree or in place,
- * a skill to put before the first message, one field, the title, branch and
+ * « + Claude » (role "launch", a 600 by 640 dialog): a project, its machine, worktree or in place,
+ * Claude's model and effort, a skill to put before the first message, one field, the title, branch and
  * folder derived from it, then Lancer, which leaves a launch request for the worker and follows
  * its checklist (shared "benni.cockpit.launches") until Claude shows. Closing it never stops a
  * launch. What to prefill comes once through shared("benni.cockpit.launchTarget").
@@ -75,6 +75,9 @@ export class LaunchDialog {
     this.branchEdit = null; // the branch typed by hand, or null while it follows the title
     this.worktreeChoice = null; // true or false once chosen here, null while it follows the project
     this.skill = ""; // one of LAUNCH_SKILLS, or "" for none
+    // Claude's model and effort ("" its default): the task's from its last launch, else the last ones chosen here.
+    const lastChoice = this.task ?? { model: localStorage.getItem("launch.model"), effort: localStorage.getItem("launch.effort") };
+    ({ model: this.model, effort: this.effort } = claudeChoice(sample ? { model: "opus", effort: "high" } : lastChoice));
     this.place = null; // { key, state, worktreesDirectory, repoName, branches, error } of the chosen repo
     this.folders = new Map(); // folder -> exists, as the machine said
     this.folderWanted = null;
@@ -220,9 +223,11 @@ export class LaunchDialog {
     if (!form.project || !form.canLaunch) return;
     const request = launchRequest({
       id: randomUuid(), project: form.project, machine: form.machine, brief: this.brief, preview: form.preview, skill: this.skill,
-      taskId: this.task?.id ?? null, issue: this.target?.issue ?? null,
+      model: this.model, effort: this.effort, taskId: this.task?.id ?? null, issue: this.target?.issue ?? null,
     });
     if (!form.project.adHoc) localStorage.setItem("launch.project", form.project.id);
+    localStorage.setItem("launch.model", this.model);
+    localStorage.setItem("launch.effort", this.effort);
     localStorage.removeItem("launch.draft");
     this.send(request, cx);
   }
@@ -348,6 +353,18 @@ export class LaunchDialog {
       .children(LAUNCH_SKILLS.map((skill) => option(skill, skill))), t);
   }
 
+  // Claude's model and its effort, each "Défaut" (claude's own) or a level.
+  modelChoices(t) {
+    const locked = this.phase !== "form";
+    const options = (list) => list.map((option) => ({ id: option.id, label: option.label, icon: option.id && list === LAUNCH_MODELS ? LAUNCH_ICONS.sparkles : null }));
+    return [
+      this.formRow("Modèle", h_flex().child(segmented("launch-model", options(LAUNCH_MODELS), this.model, t,
+        (id, cx) => { this.model = id; cx.notify(); }, { disabled: locked })), t),
+      this.formRow("Effort", h_flex().child(segmented("launch-effort", options(LAUNCH_EFFORTS), this.effort, t,
+        (id, cx) => { this.effort = id; cx.notify(); }, { disabled: locked })), t),
+    ];
+  }
+
   briefField(t) {
     return v_flex().gap(6)
       .child(div().text_size(12).font_semibold().text_color(t.foreground).child("Que doit faire Claude ?"))
@@ -407,6 +424,9 @@ export class LaunchDialog {
     const { preview } = form;
     return v_flex().id("launch-summary").w_full().px(12).py(10).gap(3).rounded(10).bg(withAlpha(t.surface, 0.6)).border_1().border_color(t.border)
       .when(this.phase !== "form" && Boolean(this.skill), (el) => el.child(this.infoRow(LAUNCH_ICONS.sparkles, "Skill", div().flex_1().min_w(0).truncate().text_color(t.foreground).child(this.skill), t)))
+      .when(this.phase !== "form" && Boolean(this.model || this.effort), (el) => el.child(this.infoRow(LAUNCH_ICONS.sparkles, "Modèle",
+        div().flex_1().min_w(0).truncate().text_color(t.foreground)
+          .child([LAUNCH_MODELS.find((m) => m.id === this.model)?.label ?? "Défaut", this.effort ? `effort ${this.effort}` : ""].filter(Boolean).join(" · ")), t)))
       .child(this.infoRow(LAUNCH_ICONS.title, "Titre", div().flex_1().min_w(0).truncate().font_medium().text_color(preview.title ? t.foreground : t.dim).child(preview.title || "…"), t))
       .children([this.branchRow(form, t)].filter(Boolean))
       .children(this.problemLines(form, "branch", t).map((line) => line.pl(SUMMARY_INSET)))
@@ -435,6 +455,7 @@ export class LaunchDialog {
         .child(this.formRow("Projet", this.projectChips(form, t), t))
         .children([this.machineChips(form, t)].filter(Boolean))
         .child(this.worktreeChips(form, t))
+        .children(this.modelChoices(t))
         .child(this.skillChips(t)))
       .child(this.summaryCard(form, t))));
   }

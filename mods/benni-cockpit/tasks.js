@@ -2,8 +2,9 @@
 // the file's migration. Plain values in and out; the file is read and written elsewhere.
 //
 // File: { version: 1, tasks: [{ id, title, brief, status, project, machine, branch, folder,
-//         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId?, worktree? }] }
+//         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId?, worktree?, model?, effort? }] }
 // worktree: whether its launch made a worktree (false: in place); older tasks follow their project.
+// model, effort: what its launch gave claude ("" its default); a resume or Relancer gives them again.
 // launchSessionId: the session a launch or Relancer started Claude on, until that agent shows.
 
 export const TASKS_VERSION = 1;

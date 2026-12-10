@@ -21,11 +21,40 @@ const viaLoginShell = (claudeArgs) => ["sh", "-c", CLAUDE_VIA_LOGIN_SHELL, "sh",
 /** A task's tab, and the space a launch opens for it. */
 export const tabName = (taskId, title) => `${taskId} · ${title}`;
 
-/** A new conversation with the session id the task keeps; `space.new`'s `task` is appended to it. */
-export const newSessionArgv = (sessionId, tab) => viaLoginShell(["--session-id", sessionId, "-n", tab]);
+// What « + Claude » offers, as Routines does (benni-routines store.js): "" leaves the flag to claude's default.
+export const LAUNCH_MODELS = [
+  { id: "", label: "Défaut" },
+  { id: "haiku", label: "Haiku" },
+  { id: "sonnet", label: "Sonnet" },
+  { id: "opus", label: "Opus" },
+  { id: "fable", label: "Fable" },
+];
+// From `claude --help`: --effort low|medium|high|xhigh|max.
+export const LAUNCH_EFFORTS = [
+  { id: "", label: "Défaut" },
+  { id: "low", label: "low" },
+  { id: "medium", label: "medium" },
+  { id: "high", label: "high" },
+  { id: "xhigh", label: "xhigh" },
+  { id: "max", label: "max" },
+];
 
-/** The task's conversation again. */
-export const resumeArgv = (sessionId) => viaLoginShell(["--resume", sessionId]);
+/** The model and effort a request or a task names, each "" unless it is one claude knows. */
+export function claudeChoice(choice) {
+  const known = (list, id) => (list.some((option) => option.id && option.id === id) ? id : "");
+  return { model: known(LAUNCH_MODELS, choice?.model), effort: known(LAUNCH_EFFORTS, choice?.effort) };
+}
+
+function choiceArgs(choice) {
+  const { model, effort } = claudeChoice(choice);
+  return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+}
+
+/** A new conversation with the session id the task keeps; `space.new`'s `task` is appended to it. */
+export const newSessionArgv = (sessionId, tab, choice = {}) => viaLoginShell(["--session-id", sessionId, "-n", tab, ...choiceArgs(choice)]);
+
+/** The task's conversation again, on the model and effort it was launched with. */
+export const resumeArgv = (sessionId, choice = {}) => viaLoginShell(["--resume", sessionId, ...choiceArgs(choice)]);
 
 /**
  * Claude's first message: the project's context file, then the brief, then the issue's link when

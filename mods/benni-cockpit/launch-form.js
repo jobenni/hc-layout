@@ -104,9 +104,9 @@ export function launchProblems({ brief, preview, branchExists = false, folderExi
 /**
  * The worker's launch request (task-operations' queue): the project (or, ad hoc, its repo's path),
  * the machine, the brief, the branch the dialog showed, whether it makes a worktree, the skill put
- * before Claude's first message, the existing task and the issue's link.
+ * before Claude's first message, Claude's model and effort, the existing task and the issue's link.
  */
-export function launchRequest({ id, project, machine, brief, preview, skill = "", taskId = null, issue = null }) {
+export function launchRequest({ id, project, machine, brief, preview, skill = "", model = "", effort = "", taskId = null, issue = null }) {
   return {
     id, kind: "launch", machine, projectsMachine: "",
     projectId: project.adHoc ? "" : project.id,
@@ -115,6 +115,8 @@ export function launchRequest({ id, project, machine, brief, preview, skill = ""
     worktree: !preview.inPlace,
     ...(preview.inPlace || !preview.branch ? {} : { branch: preview.branch }),
     ...(skill ? { skill } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     ...(Number.isInteger(taskId) ? { taskId } : {}),
     ...(issue?.url ? { issueUrl: issue.url } : {}),
   };

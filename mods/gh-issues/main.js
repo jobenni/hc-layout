@@ -13,7 +13,7 @@ const BRANCH = "mods/workspace-chrome/git-branch.svg";
 // benni-cockpit's « + Claude » dialog, opened exactly as the Cockpit opens it (same props, one store),
 // prefilled through its target key; benni-cockpit's worker runs the launch.
 const COCKPIT_LAUNCH_TARGET_KEY = "benni.cockpit.launchTarget";
-const COCKPIT_LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 600, height: 580, props: { role: "launch" } };
+const COCKPIT_LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 600, height: 640, props: { role: "launch" } };
 const COCKPIT_TASKS_KEY = "benni.machines.tasks";
 const PR_STATE_LABEL = { OPEN: "ouverte", MERGED: "fusionnée", CLOSED: "fermée" };
 const SPACE_CLOSE_WAIT_MS = 10000;

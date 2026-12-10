@@ -11,7 +11,7 @@ import { topOfGroup } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, taskKey } from "./task-links.js";
 import { repoOn, titleFromBrief, branchFromTitle, uniqueBranch, isValidBranchName, folderIn, adHocProject } from "./projects.js";
 import { readProjects, readContext } from "./projects-store.js";
-import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, randomUuid } from "./launch-plan.js";
+import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, randomUuid, claudeChoice } from "./launch-plan.js";
 import {
   pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, stepText, closeTarget, resumeMode,
   cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, launchFailedNotice, resumeAllNotice, cleanedNotice,
@@ -197,7 +197,7 @@ export class Launcher {
 
   /**
    * request: { id, machine (key), projectsMachine (key, "" by default), projectId, brief, title?,
-   * branch?, worktree?, skill?, taskId?, issueUrl?, focus? }; worktree: the dialog's choice, else the project's; projectId "" with repoPath: an issue's repo that no
+   * branch?, worktree?, skill?, model?, effort?, taskId?, issueUrl?, focus? }; worktree: the dialog's choice, else the project's; projectId "" with repoPath: an issue's repo that no
    * project declares, launched with every project default. The task first (À faire), then the worktree, then the
    * task En cours with its new session, then the space and its agent.
    */
@@ -269,8 +269,9 @@ export class Launcher {
         entry = this.publish({ ...entry, steps: entry.steps.filter((step) => step.key !== "worktree") });
       }
       const brief = existing && String(request.brief ?? "").trim() ? String(request.brief).trim() : null;
+      const choice = claudeChoice(request);
       task = await this.writeTask(machineKey, task.id, (current) => ({
-        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, worktree, updatedAt: nowIso(),
+        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, worktree, model: choice.model, effort: choice.effort, updatedAt: nowIso(),
       }));
 
       const sessionId = randomUuid();
@@ -282,7 +283,7 @@ export class Launcher {
       const tab = tabName(task.id, task.title);
       const opened = await this.openAgentSpace(entry, {
         machineKey, task, sessionId, folder,
-        argv: newSessionArgv(sessionId, tab),
+        argv: newSessionArgv(sessionId, tab, choice),
         priming: primingMessage({ projectName: project.name, context, brief: task.brief || task.title, issueUrl: request.issueUrl, skill: request.skill }),
         focus: request.focus !== false,
       });
@@ -381,7 +382,7 @@ export class Launcher {
       const tab = tabName(written.id, written.title);
       const opened = await this.openAgentSpace(entry, {
         machineKey, task: written, sessionId, folder,
-        argv: relaunch ? newSessionArgv(sessionId, tab) : resumeArgv(sessionId),
+        argv: relaunch ? newSessionArgv(sessionId, tab, written) : resumeArgv(sessionId, written),
         priming: relaunch ? primingMessage({ projectName: project?.name, context, brief: written.brief || written.title }) : null,
         focus: request.focus !== false,
       });

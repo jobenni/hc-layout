@@ -5,7 +5,7 @@
 import { setShared, openOverlay } from "herdr";
 
 export const LAUNCH_TARGET_KEY = "benni.cockpit.launchTarget";
-export const LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 600, height: 580, props: { role: "launch" } };
+export const LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 600, height: 640, props: { role: "launch" } };
 
 /** target: { taskId, machine } (Lancer on a task), { issue } (Issues), or null (a new task). */
 export function openLaunchDialog(target) {

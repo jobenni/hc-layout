@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { worktreeFolder, tabName, newSessionArgv, resumeArgv, CLAUDE_VIA_LOGIN_SHELL, primingMessage, randomUuid } from "../../mods/benni-cockpit/launch-plan.js";
+import { worktreeFolder, tabName, newSessionArgv, resumeArgv, CLAUDE_VIA_LOGIN_SHELL, primingMessage, randomUuid, claudeChoice } from "../../mods/benni-cockpit/launch-plan.js";
 
 test("a branch feat/x gives the folder <dir>/<repo>/feat-x", () => {
   assert.equal(worktreeFolder("/Users/johan/.herdr/worktrees", "hc-layout", "feat/x"), "/Users/johan/.herdr/worktrees/hc-layout/feat-x");
@@ -21,6 +21,20 @@ const claudeArgs = (argv) => {
 test("a new launch passes --session-id <uuid> and -n <tab>; a resume passes --resume <id> only", () => {
   assert.deepEqual(claudeArgs(newSessionArgv("6f1c…", "19 · Export")), ["--session-id", "6f1c…", "-n", "19 · Export"]);
   assert.deepEqual(claudeArgs(resumeArgv("6f1c…")), ["--resume", "6f1c…"]);
+});
+
+test("a chosen model and effort follow as --model and --effort, on a new launch and on a resume", () => {
+  const choice = { model: "opus", effort: "high" };
+  assert.deepEqual(claudeArgs(newSessionArgv("6f1c…", "19 · Export", choice)), ["--session-id", "6f1c…", "-n", "19 · Export", "--model", "opus", "--effort", "high"]);
+  assert.deepEqual(claudeArgs(resumeArgv("6f1c…", choice)), ["--resume", "6f1c…", "--model", "opus", "--effort", "high"]);
+  assert.deepEqual(claudeArgs(newSessionArgv("6f1c…", "19 · Export", { model: "haiku" })), ["--session-id", "6f1c…", "-n", "19 · Export", "--model", "haiku"]);
+});
+
+test("only a known model and effort reach claude: anything else is left to claude's default", () => {
+  assert.deepEqual(claudeChoice({ model: "fable", effort: "xhigh" }), { model: "fable", effort: "xhigh" });
+  assert.deepEqual(claudeChoice({ model: "--dangerously-skip-permissions", effort: "huge" }), { model: "", effort: "" });
+  assert.deepEqual(claudeChoice(undefined), { model: "", effort: "" });
+  assert.deepEqual(claudeArgs(resumeArgv("6f1c…", { model: "-p" })), ["--resume", "6f1c…"]);
 });
 
 test("claude starts through the person's own shell, so their claude function or alias applies", () => {
