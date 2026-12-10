@@ -86,9 +86,10 @@ export class FicheWindow {
 
   scheduleSave(cx) {
     this.saveTimer?.cancel();
-    this.saveTimer = cx.timer.after(SAVE_AFTER_MS, () => {
+    this.saveTimer = cx.timer.after(SAVE_AFTER_MS, async (cx) => {
       this.saveTimer = null;
-      this.saveNow().then(() => cx.notify());
+      await this.saveNow();
+      cx.notify();
     });
   }
 
