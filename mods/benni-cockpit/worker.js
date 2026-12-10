@@ -509,7 +509,11 @@ export class CockpitWorker {
       const task = tasks[machine]?.find((candidate) => candidate.id === id);
       if (!task || cache[machine]?.state !== "ready") continue;
       if (link.adopt) {
-        this.writeTask(machine, id, (current) => (current.sessionId ? current : { ...current, sessionId: entry.sessionId, launchSessionId: null, updatedAt: new Date().toISOString() }), cx);
+        // Its terminal too when the task has none (a Claude that showed after its launch stopped waiting), so /clear there still finds the task.
+        const terminal = bareTerminal(machineOfKey(machine), agent.address);
+        this.writeTask(machine, id, (current) => (current.sessionId ? current : {
+          ...current, sessionId: entry.sessionId, launchSessionId: null, terminal: current.terminal || terminal, updatedAt: new Date().toISOString(),
+        }), cx);
       } else {
         const title = titleToFollow(task, entry.title);
         if (title) this.writeTask(machine, id, (current) => (current.title === title ? current : { ...current, title, updatedAt: new Date().toISOString() }), cx);
