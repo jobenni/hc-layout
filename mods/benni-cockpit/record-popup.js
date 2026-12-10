@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { theme, shared, props, closeOverlay, checking } from "herdr";
 import { defaultMeeting, parisDay } from "./agenda.js";
 import { pickerRows, pickerDateLine, agendaNeedsRead, startProblem } from "./recording-view.js";
@@ -32,6 +32,8 @@ export class RecordPicker {
     this.source = localStorage.getItem("record.source") === "teams" ? "teams" : "presentiel";
     this.startId = null; // the record-start request waiting for its outcome
     this.problem = null; // { text, copy } once the worker refused the start
+    this.meetingsScroll = ScrollHandle.new();
+    this.revealed = null; // the agenda read and default meeting last brought into view
     if (this.sample) return;
     if (agendaNeedsRead(agendaOf(shared(AGENDA_KEY)), Date.now())) sendRecordingRequest("record-agenda");
     this.watch = cx.timer.every(OUTCOME_LOOK_MS, (cx) => this.followStart(cx));
@@ -39,6 +41,7 @@ export class RecordPicker {
 
   async close() {
     this.watch?.cancel();
+    this.meetingsScroll.release();
   }
 
   closePicker() {
@@ -135,7 +138,9 @@ export class RecordPicker {
     const blocks = [];
     if (failed) blocks.push(this.agendaProblem(agenda, t));
     if (meetings.length > 0) {
-      blocks.push(...pickerRows(meetings, now).map((row) => this.meetingRow(row, row.meetingId === chosen?.meetingId, t, (cx) => {
+      const rows = pickerRows(meetings, now);
+      this.revealDefault(agenda, chosen, blocks.length + rows.findIndex((row) => row.meetingId === chosen?.meetingId));
+      blocks.push(...rows.map((row) => this.meetingRow(row, row.meetingId === chosen?.meetingId, t, (cx) => {
         this.picked = row.meetingId;
         cx.notify();
       })));
@@ -144,7 +149,18 @@ export class RecordPicker {
     } else if (!failed) {
       blocks.push(div().px(10).py(8).text_size(12).text_color(t.muted).whitespace_normal().child("Aucune réunion aujourd'hui dans l'agenda."));
     }
-    return v_flex().id("record-meetings").flex_1().min_h(0).p(6).gap(2).overflow_y_scroll().children(blocks);
+    return v_flex().id("record-meetings").flex_1().min_h(0).p(6).gap(2).overflow_y_scroll()
+      .when(!this.sample, (el) => el.track_scroll(this.meetingsScroll))
+      .children(blocks);
+  }
+
+  // The meeting chosen by default is scrolled into view once per agenda read, until Johan picks one.
+  revealDefault(agenda, chosen, index) {
+    if (this.sample || this.picked || !chosen || index < 0) return;
+    const key = `${agenda?.at ?? ""}|${chosen.meetingId}`;
+    if (key === this.revealed) return;
+    this.revealed = key;
+    this.meetingsScroll.scroll_to_item(index);
   }
 
   sourceChoice(t) {
