@@ -22,6 +22,7 @@ import { Launcher, machineIsReady } from "./launcher.js";
 import { syncProjects } from "./projects-store.js";
 import { openLaunchDialog } from "./launch-open.js";
 import { readDiskSpace, DISK_READ_EVERY_MS } from "./disk.js";
+import { Recorder } from "./recorder.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -45,7 +46,9 @@ const TAB_RENAME_AGAIN_MS = 10000;
 const REQUESTS_LOOK_MS = 2000;
 // A machine that comes back has its disk read within this delay.
 const MACHINES_LOOK_MS = 2000;
-const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean"]);
+const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean", "record-now"]);
+// A running capture or transcription is looked at this often.
+const RECORDING_WATCH_MS = 3000;
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
 
@@ -63,8 +66,8 @@ function storedList(name) {
  * contracts on every machine, publishes them with the tab bar's signal, toasts each new question,
  * checks the Claude settings for the hook, keeps the tools in benni/bin/ and the open state. It
  * also reads each machine's tasks.json, imports the agents' proposals from their inbox, and keeps
- * a linked task's session, title and tab name in step with its agent, and reads every machine's
- * free disk space.
+ * a linked task's session, title and tab name in step with its agent, reads every machine's
+ * free disk space, and runs the meeting recording chains (recorder.js).
  */
 export class CockpitWorker {
   init(cx) {
@@ -87,7 +90,12 @@ export class CockpitWorker {
     this.taskWrites = new Set(); // task keys with a write under way
     this.tabRenames = new Map(); // tab id -> { name, at } last asked for
     this.unseenFailures = new Set(); // launch requests that failed with no dialog showing them, until the column shows
-    this.launcher = new Launcher({ agentsModel: () => shared(AGENTS_KEY), onUnseenFailure: (id) => this.unseenFailures.add(id) });
+    this.recorder = new Recorder({ onChange: () => this.publish(null, null) });
+    this.launcher = new Launcher({
+      agentsModel: () => shared(AGENTS_KEY),
+      onUnseenFailure: (id) => this.unseenFailures.add(id),
+      runOther: (request) => (request.kind.startsWith("record-") ? this.recorder.run(request) : null),
+    });
     this.launcher.startUp();
     const disks = shared(DISKS_KEY);
     this.disks = disks && typeof disks === "object" ? { ...disks } : {}; // machineKey -> { totalBytes, freeBytes, at, error }
@@ -112,6 +120,10 @@ export class CockpitWorker {
     });
     cx.timer.every(OPEN_STATE_MS, () => this.keepOpenState());
     cx.timer.every(REQUESTS_LOOK_MS, (cx) => this.takeRequests(cx));
+    cx.spawn(async () => this.recorder.startUp());
+    cx.timer.every(RECORDING_WATCH_MS, (cx) => {
+      if (this.recorder.chains.some((chain) => chain.terminal)) cx.spawn(async () => this.recorder.watch());
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -123,6 +135,8 @@ export class CockpitWorker {
         }
         else if (command === "launch") openLaunchDialog(null);
         else if (command === "resume-all") this.takeRequests(cx, { resumeAll: true });
+        else if (command === "stop-recording") cx.spawn(async () => this.recorder.stop(null).catch(() => null));
+        else if (command === "review") run("layout.show", { id: COCKPIT_NODE });
         else if (REQUEST_COMMANDS.has(command)) this.takeRequests(cx);
       }
     });
@@ -308,7 +322,7 @@ export class CockpitWorker {
       awayMachines,
     });
     this.setIfChanged(AGENTS_KEY, model);
-    this.setIfChanged(SIGNAL_KEY, signalOf(live, model, { failedLaunches: this.unseenFailures.size }));
+    this.setIfChanged(SIGNAL_KEY, signalOf(live, model, { failedLaunches: this.unseenFailures.size, chains: this.recorder.signalChains() }));
     if (asksByMachine) this.announceQuestions(asksByMachine, live, model);
     this.followAgents(live, model, cx);
   }

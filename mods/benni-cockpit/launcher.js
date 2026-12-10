@@ -56,11 +56,13 @@ export const repoNameOf = (mainPath) => mainPath.replace(/\/+$/, "").split("/").
 export class Launcher {
   /**
    * agentsModel(): the worker's shared("benni.cockpit.agents"). onUnseenFailure(requestId): a launch
-   * failed while no dialog showed it (its toast is posted).
+   * failed while no dialog showed it (its toast is posted). runOther(request): runs a request of a
+   * kind that is not about tasks (the recording chains' "record-…").
    */
-  constructor({ agentsModel, onUnseenFailure = () => {} }) {
+  constructor({ agentsModel, onUnseenFailure = () => {}, runOther = async () => null }) {
     this.agentsModel = agentsModel;
     this.onUnseenFailure = onUnseenFailure;
+    this.runOther = runOther;
     this.busy = new Set(); // task keys with an operation under way
     this.resumingAll = false;
   }
@@ -124,7 +126,7 @@ export class Launcher {
     if (request.kind === "resume-all") return this.resumeAll(request);
     if (request.kind === "clean-check") return this.clean(request, { checkOnly: true });
     if (request.kind === "clean") return this.clean(request, { checkOnly: false });
-    return null;
+    return this.runOther(request);
   }
 
   links() {

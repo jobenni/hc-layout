@@ -87,6 +87,11 @@ test("the signal's other waits are the launches that failed with no dialog showi
   assert.deepEqual(signalOf([], {}, { failedLaunches: 2 }), { needsYou: 0, others: 2, chains: [] });
 });
 
+test("the signal carries the recording chains it is given, for the tab bar's pipeline pill", () => {
+  const chains = [{ id: "c1", state: "recording", meeting: "Point hebdo", startedAt: NOW }];
+  assert.deepEqual(signalOf([], {}, { chains }).chains, chains);
+});
+
 test("one new question gives a toast titled by the agent, with its first line, that goes to its pane", () => {
   const agents = [agent("t7")];
   const model = { t7: { machine: "", sessionId: "s1", title: "Refonte du parseur", ask: "On garde l'ancien format ?\nSinon je migre." } };
