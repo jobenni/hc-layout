@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldResting, freeze, orderAgents, summaryOf } from "../../mods/benni-cockpit/agent-order.js";
+import { foldResting, freeze, listView, orderAgents, summaryOf } from "../../mods/benni-cockpit/agent-order.js";
 
 const agent = (address, status = "working", since = 0) => ({ address, status, since });
 
@@ -109,4 +109,25 @@ test("the summary says who waits and who works, in French", () => {
     workingText: "3 au travail",
   });
   assert.deepEqual(summaryOf([]), { waitingText: "Aucun agent", workingText: null });
+});
+
+test("under the pointer the list keeps its rows and its fold: nothing folds or leaves, a vanished row stays as a ghost with what it showed, a new one appends", () => {
+  const before = [
+    { ...row("t1", "rest", "working", 0), title: "Refonte" },
+    row("t2", "rest", "working", 0),
+    row("t3", "rest", "idle", 90),
+    row("t4", "rest", "working", 0),
+    row("t5", "rest", "working", 0),
+    row("t6", "rest", "working", 0),
+    row("t7", "rest", "working", 0),
+  ];
+  const open = listView(before, { snapshot: null, now: NOW });
+  assert.deepEqual(open.resting.map((r) => r.address), ["t3"]);
+  const after = [row("t2", "rest", "idle", 45), row("t3", "rest", "working", 0), ...before.slice(3), row("t8", "rest", "working", 0)];
+  const frozen = listView(after, { snapshot: open.snapshot, now: NOW });
+  assert.deepEqual(frozen.shown.map((r) => r.address), ["t1", "t2", "t4", "t5", "t6", "t7", "t8"]);
+  assert.deepEqual(frozen.resting.map((r) => r.address), ["t3"]);
+  assert.deepEqual(frozen.ghosts, ["t1"]);
+  assert.equal(frozen.shown[0].title, "Refonte");
+  assert.deepEqual(listView(after, { snapshot: null, now: NOW }).ghosts, []);
 });

@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { cockpitButtonState } from "./cockpit-button.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -9,6 +10,12 @@ function find(node, id) {
     if (found) return found;
   }
   return null;
+}
+
+// Repeated from benni-spaces main.js (Herdr refuses imports between mods).
+function countPill(count, t, tint = null) {
+  return div().h(16).min_w(16).px(5).flex_none().rounded_full().flex().items_center().justify_center()
+    .text_size(10).font_semibold().bg(tint ? tint + "26" : t.hover).text_color(tint ?? t.muted).child(String(count));
 }
 
 export default class Tabs extends View {
@@ -82,6 +89,10 @@ export default class Tabs extends View {
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "graph", "issues"];
+    // The Cockpit column (benni-cockpit), open in every space alike: not a panel of panel-body.
+    const cockpit = find(root, "cockpit");
+    const cockpitOpen = Boolean(cockpit) && !cockpit.hidden;
+    const cockpitState = cockpitButtonState(shared("benni.cockpit.signal"), w?.platform);
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -107,6 +118,13 @@ export default class Tabs extends View {
         .on_click(() => run("benni-routines.open"))
         .child(runningRoutines ? svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.working).spin(900) : svg("mods/workspace-chrome/clock.svg").size(14))
         .child("Routines"))
+      .when(Boolean(cockpit), el => el.child(h_flex().id("cockpit").h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(12)
+        .bg(cockpitOpen ? t.selected : t.chrome).text_color(cockpitOpen ? t.foreground : t.muted)
+        .hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).on_mouse_down("left", stop).tooltip(cockpitState.tooltip)
+        .on_click(() => run("layout.toggle", { id: "cockpit" }))
+        .child(svg("mods/benni-cockpit/icons/gauge.svg").size(14))
+        .child("Cockpit")
+        .when(cockpitState.waiting > 0, el => el.child(countPill(cockpitState.waiting, t, t.blocked)))))
       .child(button("settings", svg("mods/workspace-chrome/settings.svg").size(14), () => openOverlay({ mod: "benni-settings", kind: "dialog", width: 680, height: 460 }))
         .relative().tooltip(updateAvailable ? "Réglages · mise à jour disponible" : "Réglages")
         .when(updateAvailable, el => el.child(div().absolute().top(4).right(4).size(7).rounded(4).bg(t.accent).border(1).border_color(t.chrome))))

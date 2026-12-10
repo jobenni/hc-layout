@@ -59,3 +59,24 @@ export function summaryOf(rows) {
     waiting === 0 ? "Personne ne t'attend" : waiting === 1 ? "1 t'attend" : `${waiting} t'attendent`;
   return { waitingText, workingText: working === 0 ? null : `${working} au travail` };
 }
+
+/**
+ * The rows the Agents list draws, with the « Au repos » fold. `snapshot` (null: the pointer is
+ * elsewhere) freezes both the order and the fold, so nothing moves under the pointer; a vanished
+ * agent keeps its last row as a ghost. Returns { shown, resting, ghosts, snapshot } where
+ * `snapshot` is what to keep while the pointer stays.
+ */
+export function listView(current, { snapshot, now, fold = REST_FOLD }) {
+  if (!snapshot) {
+    const { shown, resting } = foldResting(current, now, fold);
+    return { shown, resting, ghosts: [], snapshot: { rows: current, resting: resting.map((row) => row.address) } };
+  }
+  const { rows, ghosts } = freeze(snapshot.rows, current);
+  const folded = new Set(snapshot.resting);
+  return {
+    shown: rows.filter((row) => !folded.has(row.address)),
+    resting: rows.filter((row) => folded.has(row.address)),
+    ghosts,
+    snapshot,
+  };
+}

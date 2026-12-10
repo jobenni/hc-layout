@@ -3,6 +3,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { theme, shared, props, closeOverlay, run, readTextFile, writeTextFile, appHome, home, checking } from "herdr";
 import { settingsWithHookText, backupPathOf, homeRelative } from "./hook-settings.js";
 import { syncTools } from "./tools-sync.js";
+import { textButton } from "./ui.js";
 
 const HOOK_KEY = "benni.cockpit.hook";
 const CHECK_ICON = "mods/workspace-chrome/check.svg";
@@ -104,18 +105,6 @@ export class HookDialog {
       .when(Boolean(result.already), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("déjà installé")));
   }
 
-  textButton(id, label, kind, t, onPress, { disabled = false } = {}) {
-    const primary = kind === "primary";
-    return h_flex().id(id).h(28).px(12).flex_none().items_center().rounded(7).border_1().text_size(12).font_medium()
-      .border_color(primary ? t.accent : t.input).bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : t.foreground)
-      .when(disabled, (el) => el.opacity(0.4))
-      .when(!disabled, (el) => el.cursor_pointer()
-        .hover((s) => (primary ? s.opacity(0.9) : s.bg(t.hover)))
-        .active((s) => (primary ? s.opacity(0.8) : s.bg(t.selected)))
-        .on_click((_e, cx) => onPress(cx)))
-      .child(label);
-  }
-
   body(files, t) {
     if (this.phase === "done") return v_flex().gap(2).children(this.results.map((result) => this.resultRow(result, t)));
     if (files === null) return div().h(28).mx(6).rounded(7).bg(t.hover).loop("opacity", SKELETON_PULSE);
@@ -131,7 +120,7 @@ export class HookDialog {
       const installed = this.results.some((result) => result.ok);
       return v_flex().gap(12)
         .when(installed, (el) => el.child(div().text_size(12).whitespace_normal().child("Installé. Les prochaines sessions Claude suivront le contrat.")))
-        .child(h_flex().justify_end().child(this.textButton("hook-close", "Fermer", "primary", t, () => this.close())));
+        .child(h_flex().justify_end().child(textButton("hook-close", "Fermer", "primary", t, () => this.close())));
     }
     const busy = this.phase === "busy";
     const nothingChosen = !files || !files.some((file) => this.isChosen(file));
@@ -139,8 +128,8 @@ export class HookDialog {
     return v_flex().gap(12)
       .child(div().text_size(11).text_color(t.dim).whitespace_normal().child(`Une copie de chaque fichier est gardée à côté (${backupName}).`))
       .child(h_flex().justify_end().gap(8)
-        .child(this.textButton("hook-cancel", "Annuler", "plain", t, () => this.close(), { disabled: busy }))
-        .child(this.textButton("hook-install", busy ? "Installation…" : "Installer", "primary", t, (cx) => this.install(files, cx), { disabled: busy || nothingChosen })));
+        .child(textButton("hook-cancel", "Annuler", "plain", t, () => this.close(), { disabled: busy }))
+        .child(textButton("hook-install", busy ? "Installation…" : "Installer", "primary", t, (cx) => this.install(files, cx), { disabled: busy || nothingChosen })));
   }
 
   render() {

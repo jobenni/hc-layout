@@ -1,17 +1,384 @@
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme } from "herdr";
+import { agents, spaces, terminals, machines, layout, shared, theme, run, openOverlay, window, settings, checking } from "herdr";
+import { orderAgents, listView } from "./agent-order.js";
+import {
+  markOf, rowTitle, rowDetail, progressOf, elapsedText, agoText, headerSummary, needsHookNotice, usesDenseRows, isClaudeAgent,
+  BREAKPOINTS, ROW_HEIGHT,
+} from "./agent-rows.js";
+import { machineOfAgent } from "./cockpit-model.js";
+import { findNode } from "./open-state.js";
+import { spaceMark } from "./space-mark.js";
+import { checkSample } from "./check-sample.js";
+import { AGENTS_KEY, HOOK_KEY, HOOK_DIALOG } from "./worker.js";
+import {
+  ICONS, sectionTitle, countPill, iconButton, stepButton, statusMark, statusColumn, ALERT_FILL, alertBar, notice, confirmCard,
+  scrollBody, bar, chip, textButton,
+} from "./ui.js";
 
-// The Cockpit column (layout block `cockpit`). For now only its card and header: the Agents section
-// comes next. It never acts on mod commands: the worker does.
+const COCKPIT_NODE = "cockpit";
+const ELAPSED_REFRESH_MS = 30000;
+const FOLD_LINE_HEIGHT = 24;
+const NOTICE_LINE_HEIGHT = 24;
+const ROW_INDENT = 24; // line 2 starts under the title: the 16 px status column plus the 8 px gap
+const DETAIL_INDENT = 34;
+const QUESTION_BOX = 85; // 5 lines of 17 px
+const CHECKLIST_BOX = 220;
+
+const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
+const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
+const focusPane = (pane) => {
+  run("benni-routines.close");
+  run("pane.focus", { pane });
+};
+
+function storedList(name) {
+  try {
+    const value = JSON.parse(localStorage.getItem(name) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The Cockpit column (layout block `cockpit`, role "panel"): a header with who waits, then the
+ * Agents section. It draws what the worker publishes (shared "benni.cockpit.agents" and
+ * "benni.cockpit.hook") with Herdr's live agents, and never acts on mod commands.
+ */
 export class CockpitPanel {
-  init(_cx) {}
+  init(cx) {
+    this.width = null;
+    this.listHeight = null;
+    this.hovered = null;
+    this.listHovered = false;
+    this.snapshot = null;
+    this.lastSnapshot = null;
+    this.firstSeen = new Map();
+    this.expanded = new Set(storedList("agents.open"));
+    this.restOpen = localStorage.getItem("agents.restOpen") === "true";
+    this.hookHintDismissed = localStorage.getItem("hook.hint.dismissed") === "true";
+    if (checking()) return;
+    cx.timer.every(ELAPSED_REFRESH_MS, (cx) => {
+      const shown = findNode(layout(), COCKPIT_NODE)?.hidden === false;
+      if (shown && window()?.visible) cx.notify();
+    });
+  }
+
+  // Everything one render needs, from Herdr and the worker, or the check's sample.
+  readData(now) {
+    if (checking()) return checkSample(now);
+    const reports = new Map(terminals().map((terminal) => [terminal.address, terminal.report]));
+    const model = shared(AGENTS_KEY);
+    return {
+      agents: agents().map((agent) => ({ ...agent, report: reports.get(agent.address) })),
+      model: model && typeof model === "object" ? model : {},
+      hook: shared(HOOK_KEY),
+      offline: machines().filter((machine) => machine.name && machine.layout === "unavailable").map((machine) => machine.name),
+    };
+  }
+
+  changedAt(agent, now) {
+    if (typeof agent.since === "number") return agent.since;
+    if (!this.firstSeen.has(agent.address)) this.firstSeen.set(agent.address, now);
+    return this.firstSeen.get(agent.address);
+  }
+
+  rowsOf(data, now) {
+    const spaceMachines = new Map(spaces().map((space) => [space.id, space.machine ?? null]));
+    const tabsNamed = new Map(spaces().flatMap((space) => space.tabs ?? []).map((tab) => [tab.id, tab.named]));
+    const askedAt = {};
+    for (const agent of data.agents) {
+      const entry = data.model[agent.address];
+      if (entry?.ask) askedAt[agent.address] = entry.askAt ?? 0;
+    }
+    const byAddress = new Map(data.agents.map((agent) => [agent.address, agent]));
+    const focusedAddress = data.agents.find((agent) => agent.focused)?.address ?? null;
+    return orderAgents(data.agents, { askedAt, focusedAddress }).map(({ address, group }) => {
+      const agent = byAddress.get(address);
+      return {
+        address, group, agent,
+        status: agent.status,
+        changedAt: this.changedAt(agent, now),
+        entry: data.model[address],
+        machine: machineOfAgent(agent, spaceMachines),
+        tabNamed: tabsNamed.get(agent.tab) ?? false,
+      };
+    });
+  }
+
+  // An agent gone for good (absent from agents() and from the worker's model, which keeps those of
+  // machines away) no longer needs its open state remembered.
+  forgetGoneAgents(data) {
+    const known = new Set([...data.agents.map((agent) => agent.address), ...Object.keys(data.model)]);
+    const gone = [...this.expanded].filter((address) => !known.has(address));
+    if (gone.length === 0 || data.agents.length === 0) return;
+    for (const address of gone) this.expanded.delete(address);
+    localStorage.setItem("agents.open", JSON.stringify([...this.expanded]));
+  }
+
+  setExpanded(address, open) {
+    if (open) this.expanded.add(address);
+    else this.expanded.delete(address);
+    localStorage.setItem("agents.open", JSON.stringify([...this.expanded]));
+  }
+
+  // The list stops moving while the pointer is over it.
+  hoverList(hovered, cx) {
+    this.listHovered = hovered;
+    this.snapshot = hovered ? this.lastSnapshot : null;
+    if (!hovered) this.hovered = null;
+    cx.notify();
+  }
+
+  hoverRow(address, hovered, cx) {
+    if (hovered) this.hovered = address;
+    else if (this.hovered === address) this.hovered = null;
+    cx.notify();
+  }
+
+  header(rows, offline, t) {
+    const summary = headerSummary(rows, { offline, width: this.width ?? BREAKPOINTS.fullSummary });
+    return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+      .child(svg(ICONS.gauge).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_none().text_size(13).font_semibold().child("Cockpit"))
+      .child(h_flex().flex_1().min_w(0).gap(0).items_center().text_size(11)
+        .child(div().flex_none().text_color(summary.urgent ? t.blocked : t.dim).when(summary.urgent, (el) => el.font_semibold()).child(summary.lead))
+        .when(Boolean(summary.tail), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(` · ${summary.tail}`))))
+      .child(iconButton("cockpit-close", ICONS.close, `Fermer le Cockpit · ${shortcutHint()}`, t, () => run("layout.hide", { id: COCKPIT_NODE })));
+  }
+
+  hookNotice(t) {
+    return div().px(6).pb(6).child(notice("cockpit-hook-notice", t.accent)
+      .child(h_flex().gap(8).items_start()
+        .child(div().flex_1().min_w(0).whitespace_normal().child("Les agents ne remplissent pas encore leur suivi."))
+        .child(iconButton("cockpit-hook-notice-dismiss", ICONS.close, "Masquer", t, (cx) => {
+          this.hookHintDismissed = true;
+          localStorage.setItem("hook.hint.dismissed", "true");
+          cx.notify();
+        })))
+      .child(h_flex().child(stepButton("cockpit-hook-install", "Installer…", t.accent, () => openOverlay(HOOK_DIALOG)))));
+  }
+
+  machineTag(row, offline, t) {
+    if (!row.machine) return null;
+    const away = offline.includes(row.machine);
+    const text = away ? `${row.machine} · hors ligne` : row.machine;
+    if ((this.width ?? Infinity) < BREAKPOINTS.elapsed) {
+      return div().id(`agent-machine-${row.address}`).size(6).flex_none().rounded_full().bg(t.muted).tooltip(text);
+    }
+    return chip(text, t);
+  }
+
+  titleTooltip(row) {
+    if (row.entry?.readError) return `Suivi illisible : ${row.entry.readError}`;
+    if (row.entry && !row.entry.sessionId && isClaudeAgent(row.agent)) return "Session Claude inconnue : aucun fichier de suivi pour ce terminal";
+    return null;
+  }
+
+  // Line 1's right side: progress and elapsed at rest, the chevron on hover, progress and the open chevron when expanded.
+  rowEnd(row, { expanded, hovered, inert, now }, t) {
+    const progress = progressOf(row.entry);
+    const progressBox = progress
+      ? div().w(34).flex_none().flex().justify_end().text_size(11).text_color(progress.complete ? t.dim : t.muted).child(progress.text)
+      : null;
+    const chevron = (open) => iconButton(`agent-chevron-${row.address}`, open ? ICONS.chevronDown : ICONS.chevronRight, "Détails", t,
+      (cx) => { this.setExpanded(row.address, !open); cx.notify(); });
+    if (expanded) return [progressBox, chevron(true)].filter(Boolean);
+    if (hovered && !inert) return [chevron(false)];
+    const showElapsed = (this.width ?? Infinity) >= BREAKPOINTS.elapsed;
+    const elapsedBox = showElapsed ? div().w(28).flex_none().flex().justify_end().text_size(11).text_color(t.dim).child(elapsedText(now - row.changedAt)) : null;
+    return [progressBox, elapsedBox].filter(Boolean);
+  }
+
+  agentRow(row, { dense, ghost, offline, now }, t) {
+    const { address, agent, entry } = row;
+    const away = Boolean(row.machine) && offline.includes(row.machine);
+    const inert = ghost || away;
+    const expanded = !inert && this.expanded.has(address);
+    const hovered = this.hovered === address;
+    const waiting = row.group === "waiting";
+    const twoLines = !dense || expanded;
+    const title = rowTitle(agent, entry, row.tabNamed);
+    const detail = rowDetail(agent, entry);
+    const tooltip = this.titleTooltip(row);
+    const lineOne = h_flex().h(twoLines ? 22 : ROW_HEIGHT.dense - 4).gap(8).items_center()
+      .child(statusColumn(statusMark(markOf(agent, entry), t)))
+      .child(div().id(`agent-title-${address}`).flex_1().min_w(0).truncate().text_size(12.5)
+        .when(title.fallback, (el) => el.text_color(t.muted))
+        .when(!title.fallback, (el) => el.font_medium().text_color(t.foreground))
+        .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+        .child(title.text))
+      .children(this.rowEnd(row, { expanded, hovered, inert, now }, t));
+    const asking = Boolean(entry?.ask);
+    const lineTwo = h_flex().h(18).pl(ROW_INDENT).gap(5).items_center()
+      .child(spaceMark(agent.space, agent.space_name))
+      .child(div().id(`agent-detail-${address}`).flex_1().min_w(0).truncate().text_size(11.5).text_color(toneColor(detail.tone, t))
+        .when(asking && !inert, (el) => el.cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); this.setExpanded(address, true); cx.notify(); }))
+        .child(detail.text))
+      .children([this.machineTag(row, offline, t)].filter(Boolean));
+    const highlighted = agent.focused && !inert;
+    const fill = highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : null;
+    const body = v_flex().id(`agent-${address}`).relative().px(10).py(2).rounded(7)
+      .child(lineOne)
+      .when(twoLines, (el) => el.child(lineTwo));
+    if (inert) {
+      return body.opacity(ghost ? 0.4 : 0.5).when(!expanded && Boolean(fill), (el) => el.bg(fill)).when(waiting, (el) => el.child(alertBar(t)));
+    }
+    const live = body.cursor_pointer()
+      .on_hover((isHovered, cx) => this.hoverRow(address, isHovered, cx))
+      .on_click(() => focusPane(agent.pane));
+    if (expanded) {
+      return v_flex().id(`agent-card-${address}`).relative().rounded(8).border_1()
+        .border_color(waiting ? t.blocked + "40" : t.border).bg(highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : t.surface)
+        .when(waiting, (el) => el.child(alertBar(t)))
+        .child(live.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
+        .child(this.agentDetail(row, now, t));
+    }
+    return live
+      .when(Boolean(fill), (el) => el.bg(fill))
+      .when(!highlighted, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
+      .when(waiting, (el) => el.child(alertBar(t)));
+  }
+
+  blockLabel(text, color, t) {
+    return div().text_size(10.5).font_semibold().text_color(color).child(text);
+  }
+
+  agentDetail(row, now, t) {
+    const { address, agent, entry } = row;
+    const blocks = [];
+    if (entry?.ask) {
+      blocks.push(v_flex().gap(6)
+        .child(h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).child(this.blockLabel(`Question · ${agoText(now - (entry.askAt ?? now))}`, t.blocked, t)))
+          .child(iconButton(`agent-copy-${address}`, ICONS.copy, "Copier la question", t, (cx) => cx.write_to_clipboard(entry.ask))))
+        .child(div().id(`agent-question-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(12).line_height(17)
+          .text_color(t.foreground).whitespace_normal().child(entry.ask))
+        .child(h_flex().child(stepButton(`agent-answer-${address}`, "Répondre dans le terminal", t.accent, () => focusPane(agent.pane)))));
+    }
+    if (entry?.report?.lines?.length) {
+      blocks.push(v_flex().gap(4)
+        .child(this.blockLabel(`Compte rendu · ${agoText(now - (entry.reportAt ?? now))}`, t.muted, t))
+        .child(div().id(`agent-report-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(11.5).line_height(17)
+          .text_color(t.muted).whitespace_normal().child(entry.report.lines.join("\n"))));
+    }
+    const steps = entry?.steps;
+    if (steps?.total > 0) {
+      blocks.push(v_flex().gap(4)
+        .child(h_flex().gap(6).items_center()
+          .child(svg(ICONS.listChecks).size(12).flex_none().text_color(t.muted))
+          .child(this.blockLabel(`Étapes ${steps.done}/${steps.total}`, t.muted, t))
+          .child(bar(`agent-steps-bar-${address}`, (100 * steps.done) / steps.total, t, { height: 3 })))
+        .child(v_flex().id(`agent-steps-${address}`).max_h(CHECKLIST_BOX).overflow_y_scroll()
+          .children(steps.items.map((item, index) => this.checklistItem(item, index === steps.currentIndex, t)))));
+    }
+    if (blocks.length === 0) {
+      blocks.push(div().text_size(11.5).text_color(t.dim).whitespace_normal().child("Pas encore de suivi : l'agent n'a rien écrit dans le contrat."));
+    }
+    return v_flex().pl(DETAIL_INDENT).pr(10).pt(4).pb(10).gap(10).children(blocks);
+  }
+
+  checklistItem(item, current, t) {
+    const glyph = item.done ? "✓" : current ? "›" : "○";
+    return h_flex().h(20).flex_none().gap(6).items_center().text_size(11.5)
+      .child(div().w(12).flex_none().text_color(current ? t.foreground : t.dim).child(glyph))
+      .child(div().flex_1().min_w(0).truncate()
+        .when(item.done, (el) => el.text_color(t.dim).line_through())
+        .when(current, (el) => el.text_color(t.foreground).font_medium())
+        .when(!item.done && !current, (el) => el.text_color(t.muted))
+        .child(item.text));
+  }
+
+  foldLine(count, t) {
+    return h_flex().id("agents-rest").h(FOLD_LINE_HEIGHT).flex_none().px(10).gap(6).items_center().rounded(7)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected))
+      .on_click((_e, cx) => {
+        this.restOpen = !this.restOpen;
+        localStorage.setItem("agents.restOpen", String(this.restOpen));
+        cx.notify();
+      })
+      .child(statusColumn(svg(this.restOpen ? ICONS.chevronDown : ICONS.chevronRight).size(12).text_color(t.muted)))
+      .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child("Au repos"))
+      .child(countPill(count, t));
+  }
+
+  offlineLine(name, t) {
+    return h_flex().h(NOTICE_LINE_HEIGHT).flex_none().px(10).gap(8).items_center()
+      .child(statusColumn(div().size(7).rounded_full().border_1().border_dashed().border_color(t.dim)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(`${name} hors ligne · ses agents reviendront à la reconnexion`));
+  }
+
+  emptyState(t) {
+    return h_flex().h(44).flex_none().px(16).items_center().text_size(12).text_color(t.muted).child("Aucun agent pour l'instant.");
+  }
+
+  agentsList(view, data, { now, forceDense = null }, t) {
+    const ghosts = new Set(view.ghosts);
+    const extra = (view.resting.length ? FOLD_LINE_HEIGHT + ROW_HEIGHT.gap : 0) + data.offline.length * (NOTICE_LINE_HEIGHT + ROW_HEIGHT.gap);
+    const drawn = this.restOpen ? [...view.shown, ...view.resting] : view.shown;
+    const dense = forceDense ?? usesDenseRows(drawn, this.listHeight, extra);
+    const draw = (row) => this.agentRow(row, { dense: dense && row.group === "rest", ghost: ghosts.has(row.address), offline: data.offline, now }, t);
+    return v_flex().p(ROW_HEIGHT.listPadding).gap(ROW_HEIGHT.gap)
+      .when(view.shown.length + view.resting.length === 0, (el) => el.child(this.emptyState(t)))
+      .children(view.shown.map(draw))
+      .when(view.resting.length > 0, (el) => el.child(this.foldLine(view.resting.length, t)))
+      .when(this.restOpen, (el) => el.children(view.resting.map(draw)))
+      .children(data.offline.map((name) => this.offlineLine(name, t)));
+  }
+
+  // The check draws every state at once: the sample's list (expanded, hovered, ghost, fold open),
+  // the same list in dense rows, the empty state, and the primitives slice 1 does not show yet.
+  checkViews(view, data, now, t) {
+    const ghostRow = { ...view.shown[view.shown.length - 1], address: data.ghost };
+    const withGhost = { ...view, shown: [...view.shown, ghostRow], ghosts: [data.ghost] };
+    return [
+      this.agentsList(withGhost, data, { now }, t),
+      this.agentsList(view, data, { now, forceDense: true }, t),
+      this.agentsList({ shown: [], resting: [], ghosts: [] }, { ...data, offline: [] }, { now }, t),
+      confirmCard("cockpit-check-confirm", t)
+        .child(div().text_size(12).child("Supprimer le worktree ?"))
+        .child(h_flex().gap(8).child(textButton("cockpit-check-plain", "Annuler", "plain", t, () => {}))
+          .child(textButton("cockpit-check-primary", "Lancer", "primary", t, () => {}, { disabled: true }))),
+    ];
+  }
 
   render() {
     const t = theme();
+    const now = Date.now();
+    const data = this.readData(now);
+    const rows = this.rowsOf(data, now);
+    const view = listView(rows, { snapshot: this.listHovered ? this.snapshot : null, now });
+    if (!this.listHovered) this.lastSnapshot = view.snapshot;
+    if (!this.listHovered && !checking()) this.forgetGoneAgents(data);
+    if (checking()) {
+      this.expanded = new Set(data.expanded);
+      this.hovered = data.hovered;
+      this.restOpen = true;
+    }
+    const showHookNotice = needsHookNotice(data.agents, data.hook, this.hookHintDismissed);
+    const listContent = checking()
+      ? v_flex().children(this.checkViews(view, data, now, t))
+      : this.agentsList(view, data, { now }, t);
+    const estimated = (view.shown.length + (this.restOpen ? view.resting.length : 0)) * (ROW_HEIGHT.normal + ROW_HEIGHT.gap);
     return v_flex().id("cockpit").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().text_size(13).font_semibold().child("Cockpit")));
+      .on_size_change((size, cx) => {
+        const width = size.width / (settings()?.zoom || 1);
+        if (width !== this.width) { this.width = width; cx.notify(); }
+      })
+      .child(this.header(rows, data.offline, t))
+      .child(sectionTitle("Agents", t, { count: data.agents.length }))
+      .when(showHookNotice, (el) => el.child(this.hookNotice(t)))
+      .child(div().id("cockpit-agents-hover").flex_1().min_h(0).flex().flex_col()
+        .on_hover((hovered, cx) => this.hoverList(hovered, cx))
+        .child(scrollBody("cockpit-agents", listContent, {
+          alwaysBar: this.listHeight !== null && estimated > this.listHeight,
+          onHeight: (size, cx) => {
+            const height = size.height / (settings()?.zoom || 1);
+            if (height !== this.listHeight) { this.listHeight = height; cx.notify(); }
+          },
+        })));
   }
 }
+
