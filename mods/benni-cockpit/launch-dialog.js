@@ -74,9 +74,12 @@ export class LaunchDialog {
     this.choice = null; // { projectId, machine, machineLocked } once projects are known
     this.branchEdit = null; // the branch typed by hand, or null while it follows the title
     this.worktreeChoice = null; // true or false once chosen here, null while it follows the project
-    this.skill = ""; // one of LAUNCH_SKILLS, or "" for none
-    // Claude's model and effort ("" its default): the task's from its last launch, else the last ones chosen here.
-    const lastChoice = this.task ?? { model: localStorage.getItem("launch.model"), effort: localStorage.getItem("launch.effort") };
+    this.skill = LAUNCH_SKILLS.includes(this.task?.skill) ? this.task.skill : ""; // one of LAUNCH_SKILLS, or "" for none
+    // Claude's model and effort ("" its default): the task's own, kept by its launch or « Ajouter à faire », else the last ones chosen here.
+    const lastChoice = {
+      model: this.task?.model ?? localStorage.getItem("launch.model"),
+      effort: this.task?.effort ?? localStorage.getItem("launch.effort"),
+    };
     ({ model: this.model, effort: this.effort } = claudeChoice(sample ? { model: "opus", effort: "high" } : lastChoice));
     this.place = null; // { key, state, worktreesDirectory, repoName, branches, error } of the chosen repo
     this.folders = new Map(); // folder -> exists, as the machine said
@@ -271,8 +274,11 @@ export class LaunchDialog {
       try {
         await changeTasks(machineOfKey(machine), (file) => createTask(file, {
           title: form.preview.title, brief, status: "todo", project: form.project.adHoc ? "" : form.project.id, machine, now,
+          model: this.model, effort: this.effort, skill: this.skill,
           order: topOfGroup(tasksCache(), machine, file, "todo"),
         }).file, now);
+        localStorage.setItem("launch.model", this.model);
+        localStorage.setItem("launch.effort", this.effort);
         localStorage.removeItem("launch.draft");
         this.closeDialog();
       } catch (error) {

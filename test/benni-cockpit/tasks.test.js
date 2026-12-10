@@ -24,6 +24,17 @@ test("the first task of an empty file is task 1, à faire by default", () => {
   assert.equal(task.status, "todo");
 });
 
+test("a task added for later keeps Claude's model, effort and skill, and omits them when left to claude's default", () => {
+  const { task: chosen } = createTask(emptyTasks(), { title: "Bench", now: NOW, order: 0, model: "opus", effort: "high", skill: "/fix" });
+  assert.equal(chosen.model, "opus");
+  assert.equal(chosen.skill, "/fix");
+  assert.equal(chosen.effort, "high");
+  const { task: byDefault } = createTask(emptyTasks(), { title: "Bench", now: NOW, order: 0 });
+  assert.equal("model" in byDefault, false);
+  assert.equal("effort" in byDefault, false);
+  assert.equal("skill" in byDefault, false);
+});
+
 const LATER = "2026-12-10T15:30:00.000Z";
 const task = (fields) => ({
   id: 12, title: "Refonte du parseur", brief: "", status: "todo", project: "hc-layout", machine: "", branch: "feat/refonte",

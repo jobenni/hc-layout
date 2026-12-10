@@ -271,7 +271,7 @@ export class Launcher {
       const brief = existing && String(request.brief ?? "").trim() ? String(request.brief).trim() : null;
       const choice = claudeChoice(request);
       task = await this.writeTask(machineKey, task.id, (current) => ({
-        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, worktree, model: choice.model, effort: choice.effort, updatedAt: nowIso(),
+        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, worktree, model: choice.model, effort: choice.effort, skill: request.skill ?? "", updatedAt: nowIso(),
       }));
 
       const sessionId = randomUuid();

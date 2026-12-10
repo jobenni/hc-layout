@@ -2,9 +2,10 @@
 // the file's migration. Plain values in and out; the file is read and written elsewhere.
 //
 // File: { version: 1, tasks: [{ id, title, brief, status, project, machine, branch, folder,
-//         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId?, worktree?, model?, effort? }] }
+//         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId?, worktree?, model?, effort?, skill? }] }
 // worktree: whether its launch made a worktree (false: in place); older tasks follow their project.
 // model, effort: what its launch gave claude ("" its default); a resume or Relancer gives them again.
+// skill: the skill its launch put before Claude's first message, or the one chosen when it was added for later.
 // launchSessionId: the session a launch or Relancer started Claude on, until that agent shows.
 
 export const TASKS_VERSION = 1;
@@ -18,7 +19,7 @@ const nextId = (tasks) => tasks.reduce((highest, task) => (Number.isInteger(task
  * Adds a task (status "todo" unless "idea" or another is given) with the next id of this file.
  * `order`: where it sits in its group (placeOnTop). Returns { file, task }; `file` is a new object.
  */
-export function createTask(file, { title, brief = "", status = "todo", project = "", machine = "", branch = "", folder = "", sessionId = null, terminal = null, order, now, addedBy = null }) {
+export function createTask(file, { title, brief = "", status = "todo", project = "", machine = "", branch = "", folder = "", sessionId = null, terminal = null, order, now, addedBy = null, model = "", effort = "", skill = "" }) {
   const task = {
     id: nextId(file.tasks),
     title,
@@ -34,6 +35,9 @@ export function createTask(file, { title, brief = "", status = "todo", project =
     createdAt: now,
     updatedAt: now,
     ...(addedBy ? { addedBy } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(skill ? { skill } : {}),
   };
   return { file: { ...file, tasks: [...file.tasks, task] }, task };
 }
