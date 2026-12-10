@@ -20,6 +20,12 @@ const iso = (now) => new Date(now).toISOString();
 
 const delegationsIn = (file) => (Array.isArray(file?.delegations) ? file.delegations : []);
 
+/** A delegations.json as read (parsed), or throws when it holds no « delegations » list: never written over. */
+export function delegationsFileOf(file) {
+  if (!Array.isArray(file?.delegations)) throw new Error("delegations.json ne contient pas de liste « delegations ».");
+  return { version: 1, ...file, delegations: file.delegations };
+}
+
 function withDelegation(file, id, update) {
   const delegations = delegationsIn(file);
   const index = delegations.findIndex((delegation) => delegation.id === id);

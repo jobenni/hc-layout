@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   admit, startable, start, finish, cancel, requestOfFile, isSafeId, truncateOutput, prune, resultMessage, delegationRunArgs, outputOfRead, attach, markNotified,
-  unmarkNotified, resultDelivery,
+  unmarkNotified, resultDelivery, delegationsFileOf,
 } from "../../mods/benni-cockpit/delegations.js";
 
 const T0 = Date.parse("2026-12-10T14:00:00Z");
@@ -184,4 +184,12 @@ test("a result waits while its agent is blocked on a prompt, goes to a live agen
   assert.equal(resultDelivery(agents, "wsl/t7"), "later");
   assert.equal(resultDelivery(agents, "t8"), "send");
   assert.equal(resultDelivery(agents, "t9"), "none");
+});
+
+test("a delegations.json without a « delegations » list is refused, never rewritten as an empty one", () => {
+  const message = "delegations.json ne contient pas de liste « delegations ».";
+  assert.throws(() => delegationsFileOf({ version: 1, delegations: {} }), { message });
+  assert.throws(() => delegationsFileOf(null), { message });
+  const kept = admitAll(["d1"]);
+  assert.deepEqual(delegationsFileOf(kept).delegations.map((delegation) => delegation.id), ["d1"]);
 });

@@ -9,7 +9,7 @@ import { contractFolder } from "./agent-contracts.js";
 import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
 import {
-  admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, requestOfFile, isSafeId, resultMessage,
+  admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, delegationsFileOf, requestOfFile, isSafeId, resultMessage,
   delegationRunArgs, outputOfRead, truncateOutput,
 } from "./delegations.js";
 import { runAddressOf, terminalOutcomeOf } from "./capture.js";
@@ -102,7 +102,7 @@ export class Delegator {
   async change(key, change) {
     const written = await changeMachineJson(machineOfKey(key), DELEGATIONS_FILE, {
       initial: emptyFile,
-      change: (file) => prune(change({ version: 1, ...file, delegations: Array.isArray(file?.delegations) ? file.delegations : [] }), Date.now()),
+      change: (file) => prune(change(delegationsFileOf(file)), Date.now()),
     });
     this.files[key] = written;
     this.publish();
@@ -186,9 +186,7 @@ export class Delegator {
       if (!this.files[key]) return;
       delete this.files[key];
     } else {
-      const delegations = JSON.parse(text)?.delegations;
-      if (!Array.isArray(delegations)) throw new Error("delegations.json ne contient pas de liste « delegations ».");
-      this.files[key] = { version: 1, delegations };
+      this.files[key] = { version: 1, delegations: delegationsFileOf(JSON.parse(text)).delegations };
     }
     this.publish();
   }
