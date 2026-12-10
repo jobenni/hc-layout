@@ -28,6 +28,7 @@ import {
 const SKELETON_AFTER_MS = 300;
 const HIGHLIGHT_MS = 1500;
 const MENU_REOPEN_GUARD_MS = 300;
+const STATUS_BUTTON_GAP = 4;
 const TASK_INDENT = 24; // line 2 starts under the title: the 18 px id plus the 6 px gap
 const BRIEF_BOX = 85;
 const STATUS_OF_ACTION = { toIdea: "idea", toTodo: "todo", close: "closed" };
@@ -307,8 +308,9 @@ export class TasksSection {
   }
 
   rowActions(row, position, groupRows, live, operation, t) {
-    const actions = [...this.statusControls(row, live, operation, t)];
-    if (actions.length > 0) actions.push(div().w(2).flex_none());
+    const statusControls = this.statusControls(row, live, operation, t);
+    const actions = [];
+    if (statusControls.length > 0) actions.push(h_flex().flex_none().gap(STATUS_BUTTON_GAP).items_center().children(statusControls), div().w(2).flex_none());
     if (row.status !== "closed") {
       actions.push(iconButton(`task-up-${row.key}`, ICONS.chevronUp, "Monter", t, (cx) => this.move(row, "up", groupRows, cx), { disabled: position.first }));
       actions.push(iconButton(`task-down-${row.key}`, ICONS.chevronDown, "Descendre", t, (cx) => this.move(row, "down", groupRows, cx), { disabled: position.last }));
