@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoUrl = 'https://github.com/jobenni/hc-layout.git'
 $LayoutName = 'benni'
-$Mods = @('benni-spaces', 'benni-settings', 'benni-toast', 'tabs-graph', 'gh-issues', 'git-graph', 'claude-workflow', 'benni-routines', 'benni-wsl')
+$Mods = @('benni-spaces', 'benni-settings', 'benni-toast', 'tabs-graph', 'gh-issues', 'git-graph', 'claude-workflow', 'benni-routines', 'benni-wsl', 'benni-cockpit')
 $IgnoredNames = @('gpui-kit.d.ts', 'types')
 
 $SourceDir = $PSScriptRoot

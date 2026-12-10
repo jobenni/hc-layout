@@ -1,16 +1,31 @@
 import { View, div } from "gpui-kit";
-import "./contract.js";
-import "./bundle.js";
-import "./agent-order.js";
-import "./ask-notices.js";
-import "./hook-settings.js";
-import "./machine-files.js";
+import { props, checking } from "herdr";
+import { CockpitWorker } from "./worker.js";
+import { CockpitPanel } from "./panel.js";
+import { HookDialog } from "./hook-dialog.js";
 
-// The Cockpit's copies (panel, worker, dialogs) arrive with the next sub-slices; until then no
-// layout mounts this mod and a copy draws nothing. The imports let `herdr-app check` load the
-// Cockpit's modules in Herdr's own runtime.
-export default class BenniCockpit extends View {
+// One mod, one copy per props.role: "worker" (the invisible floating block, the only actor),
+// "panel" (the Cockpit column) and "hook" (the dialog that installs the SessionStart hook).
+// Any other copy draws nothing and does nothing. `herdr-app check` gives no role: it draws every
+// role's view then, each init returning early under checking().
+const ROLES = { worker: CockpitWorker, panel: CockpitPanel, hook: HookDialog };
+
+class Inert {
+  init() {}
   render() {
     return div();
+  }
+}
+
+export default class BenniCockpit extends View {
+  init(_props, cx) {
+    const Role = ROLES[props()?.role];
+    this.parts = Role ? [new Role()] : checking() ? Object.values(ROLES).map((Part) => new Part()) : [new Inert()];
+    for (const part of this.parts) part.init(cx);
+  }
+
+  render(cx) {
+    if (this.parts.length === 1) return this.parts[0].render(cx);
+    return div().size_full().children(this.parts.map((part) => part.render(cx)));
   }
 }

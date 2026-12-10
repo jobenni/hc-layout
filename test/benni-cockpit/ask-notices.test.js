@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askKey, nextToasts } from "../../mods/benni-cockpit/ask-notices.js";
+import { askKey, nextToasts, announcedSessionsOn } from "../../mods/benni-cockpit/ask-notices.js";
 
 const NOW = 1_800_000_000_000;
 const LONG_AGO = NOW - 3_600_000;
@@ -61,4 +61,11 @@ test("a machine that could not be read keeps its announced questions", () => {
   const back = nextToasts(notListed.announced, { "": [], wsl: ["s1"] }, NOW + 60000, options());
   assert.deepEqual(back.toasts, []);
   assert.deepEqual(back.announced, ["wsl|s1"]);
+});
+
+test("the sessions announced on one machine are read back from the announced keys", () => {
+  const announced = [askKey("", "s1"), askKey("wsl", "s9"), askKey(null, "s2")];
+  assert.deepEqual(announcedSessionsOn(announced, ""), ["s1", "s2"]);
+  assert.deepEqual(announcedSessionsOn(announced, "wsl"), ["s9"]);
+  assert.deepEqual(announcedSessionsOn(announced, "vps"), []);
 });

@@ -238,6 +238,17 @@
                   },
                   "edge": "top",
                   "align": "end"
+                },
+                {
+                  "id": "cockpit-worker",
+                  "content": {
+                    "mod": "benni-cockpit",
+                    "props": {
+                      "role": "worker"
+                    }
+                  },
+                  "edge": "top",
+                  "align": "end"
                 }
               ],
               "background": "canvas"
@@ -287,6 +298,22 @@
               },
               "min": 280,
               "max": 900,
+              "hidden": true
+            },
+            {
+              "id": "cockpit",
+              "type": "block",
+              "content": {
+                "mod": "benni-cockpit",
+                "props": {
+                  "role": "panel"
+                }
+              },
+              "size": {
+                "px": 320
+              },
+              "min": 280,
+              "max": 480,
               "hidden": true
             }
           ],

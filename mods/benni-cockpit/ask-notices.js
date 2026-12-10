@@ -5,6 +5,10 @@
 
 export const askKey = (machine, sessionId) => `${machine ?? ""}|${sessionId}`;
 const machineOfAskKey = (key) => key.slice(0, key.lastIndexOf("|"));
+const sessionOfAskKey = (key) => key.slice(key.lastIndexOf("|") + 1);
+
+export const announcedSessionsOn = (announced, machineKey) =>
+  announced.filter((key) => machineOfAskKey(key) === machineKey).map(sessionOfAskKey);
 
 /**
  * asksByMachine: { [machineKey]: session ids with a question, or null when that machine could not
