@@ -360,7 +360,7 @@ export class TasksSection {
       .children([tag].filter(Boolean));
     const opened = this.open.has(key) && !live;
     const brief = opened && v_flex().pl(TASK_INDENT).pb(6).gap(4)
-      .when(Boolean(task.brief), (el) => el.child(div().id(`task-brief-${key}`).max_h(BRIEF_BOX).overflow_y_scroll().text_size(11.5).line_height(17)
+      .when(Boolean(task.brief), (el) => el.child(div().id(`task-brief-${key}`).max_h(BRIEF_BOX).overflow_y_scroll().text_size(11.5).line_height("17px")
         .text_color(t.muted).whitespace_normal().child(task.brief)))
       .child(div().text_size(10.5).text_color(t.dim).child(datesText(task, view.now)));
     const error = this.errors.get(key);

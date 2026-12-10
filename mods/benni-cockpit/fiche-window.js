@@ -201,8 +201,8 @@ export class FicheWindow {
     const editable = chain?.state === "ready" && !this.validated;
     const card = v_flex().id("fiche-editor").flex_1().min_h(0).rounded(10).bg(t.background).border_1().border_color(t.border).p(16);
     if (this.loadError) return card.child(div().text_size(12).text_color(t.ansi1).whitespace_normal().child(`Brouillon illisible : ${this.loadError}`));
-    if (editable) return card.child(Textarea.new(this.editor).size_full().text_size(13).line_height(20).text_color(t.foreground));
-    return card.child(div().id("fiche-text").size_full().overflow_y_scroll().opacity(0.7).text_size(13).line_height(20).whitespace_normal().child(this.text));
+    if (editable) return card.child(Textarea.new(this.editor).size_full().text_size(13).line_height("20px").text_color(t.foreground));
+    return card.child(div().id("fiche-text").size_full().overflow_y_scroll().opacity(0.7).text_size(13).line_height("20px").whitespace_normal().child(this.text));
   }
 
   sideColumn(t) {

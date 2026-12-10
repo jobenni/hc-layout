@@ -569,14 +569,14 @@ export class CockpitPanel {
         .child(h_flex().gap(6).items_center()
           .child(div().flex_1().min_w(0).child(this.blockLabel(`Question · ${agoText(now - (entry.askAt ?? now))}`, t.blocked, t)))
           .child(iconButton(`agent-copy-${address}`, ICONS.copy, "Copier la question", t, (cx) => cx.write_to_clipboard(entry.ask))))
-        .child(div().id(`agent-question-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(12).line_height(17)
+        .child(div().id(`agent-question-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(12).line_height("17px")
           .text_color(t.foreground).whitespace_normal().child(entry.ask))
         .child(h_flex().child(stepButton(`agent-answer-${address}`, "Répondre dans le terminal", t.accent, () => focusPane(agent.pane)))));
     }
     if (entry?.report?.lines?.length) {
       blocks.push(v_flex().gap(4)
         .child(this.blockLabel(`Compte rendu · ${agoText(now - (entry.reportAt ?? now))}`, t.muted, t))
-        .child(div().id(`agent-report-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(11.5).line_height(17)
+        .child(div().id(`agent-report-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(11.5).line_height("17px")
           .text_color(t.muted).whitespace_normal().child(entry.report.lines.join("\n"))));
     }
     const steps = entry?.steps;
