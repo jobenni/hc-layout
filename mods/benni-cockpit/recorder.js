@@ -18,7 +18,7 @@ import {
   transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, retry, markSent, abandon, afterRestart,
   chainsSignal, writeKey, chainNotice,
 } from "./recording.js";
-import { CHAIN_FILES, chainFolder, chainFile, prepareChainFolder, deleteAudio, deleteChainFiles, leftoverChains } from "./recording-files.js";
+import { CHAIN_FILES, RECORDINGS_FOLDER, chainFolder, chainFile, prepareChainFolder, deleteAudio, deleteChainFiles, leftoverChains } from "./recording-files.js";
 import { randomUuid } from "./launch-plan.js";
 
 export const RECORDING_KEY = "benni.cockpit.recording";
@@ -38,7 +38,7 @@ const UNREADABLE_LOOKS = 3;
 const OUTCOME_KEPT_MS = 3600000;
 const HC_READ_LINES = "200";
 
-const recordingsRoot = () => `${appHome()}/cockpit-recordings`;
+const recordingsRoot = () => `${appHome()}/${RECORDINGS_FOLDER}`;
 const benniFile = (name) => `${appHome()}/benni/${name}`;
 const messageOf = (error) => String(error?.message ?? error);
 

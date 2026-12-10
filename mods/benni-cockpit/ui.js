@@ -8,6 +8,7 @@ export const ICONS = {
   gauge: "mods/benni-cockpit/icons/gauge.svg",
   listChecks: "mods/benni-cockpit/icons/list-checks.svg",
   hardDrive: "mods/benni-cockpit/icons/hard-drive.svg",
+  mic: "mods/benni-cockpit/icons/mic.svg",
   close: "mods/workspace-chrome/x.svg",
   chevronRight: "mods/workspace-chrome/chevron-right.svg",
   chevronDown: "mods/workspace-chrome/chevron-down.svg",

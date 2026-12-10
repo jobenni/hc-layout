@@ -18,6 +18,11 @@ import { checkSample } from "./check-sample.js";
 import { AGENTS_KEY, HOOK_KEY, DISKS_KEY, HOOK_DIALOG } from "./worker.js";
 import { diskRows } from "./disk.js";
 import { disksSection } from "./disks-section.js";
+import { RECORDING_KEY } from "./recorder.js";
+import { micButton } from "./recording-view.js";
+import { RecordingStrips } from "./recording-strips.js";
+import { openRecordPicker } from "./recording-open.js";
+import { recordingSample } from "./recording-sample.js";
 import { LAUNCHES_KEY, REQUESTS_KEY, machineIsReady } from "./launcher.js";
 import { tasksToResume, sessionTerminal } from "./task-operations.js";
 import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
@@ -44,6 +49,7 @@ const LINK_ROWS_SHOWN = 8;
 const LINK_ROW_HEIGHT = 30;
 const ORPHAN_LOOK_MS = 5000;
 const SKELETON_AFTER_MS = 300; // a first read shorter than this never pulses (design §2.4)
+const RECORDING_REFRESH_MS = 15000; // a recording's minutes in its strip (design §2.4: no clock every second)
 
 const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
 const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
@@ -97,6 +103,8 @@ export class CockpitPanel {
     this.linkData = null; // what the open « Lier » list shows, for its keys
     this.withoutAgent = {}; // task key -> since when that running task has had no agent
     this.startedAt = Date.now();
+    this.strips = new RecordingStrips();
+    this.micPointer = null; // where the mic button was pressed, so the picker opens under it
     if (checking()) return;
     cx.timer.after(SKELETON_AFTER_MS, (cx) => cx.notify());
     // A running task without agent counts for « Tout reprendre » after 30 s: draw it then.
@@ -105,14 +113,34 @@ export class CockpitPanel {
       if (Object.values(this.withoutAgent).some((since) => now - since >= RESUMABLE_AFTER_MS && now - since < RESUMABLE_AFTER_MS + ORPHAN_LOOK_MS)) cx.notify();
     });
     cx.timer.every(ELAPSED_REFRESH_MS, (cx) => {
-      const node = findNode(layout(), COCKPIT_NODE);
-      if (node && !node.hidden && window()?.visible) cx.notify();
+      if (this.shown()) cx.notify();
     });
+    cx.timer.every(RECORDING_REFRESH_MS, (cx) => {
+      if (this.shown() && (this.data?.recording.chains ?? []).some((chain) => chain.state === "recording")) cx.notify();
+    });
+  }
+
+  shown() {
+    const node = findNode(layout(), COCKPIT_NODE);
+    return Boolean(node && !node.hidden && window()?.visible);
+  }
+
+  // The recording chains and leftover folders the worker publishes (shared "benni.cockpit.recording").
+  recordingData(now) {
+    if (checking()) {
+      const sample = recordingSample(now);
+      return { chains: sample.chains, leftovers: sample.leftovers };
+    }
+    const state = shared(RECORDING_KEY);
+    return {
+      chains: Array.isArray(state?.chains) ? state.chains : [],
+      leftovers: Array.isArray(state?.leftovers) ? state.leftovers : [],
+    };
   }
 
   // Everything one render needs, from Herdr and the worker, or the check's sample.
   readData(now) {
-    if (checking()) return checkSample(now);
+    if (checking()) return { ...checkSample(now), recording: this.recordingData(now) };
     const liveTerminals = terminals();
     const reports = new Map(liveTerminals.map((terminal) => [terminal.address, terminal.report]));
     const model = shared(AGENTS_KEY);
@@ -131,6 +159,7 @@ export class CockpitPanel {
       requests: shared(REQUESTS_KEY) ?? {},
       machines: machines(),
       disks: shared(DISKS_KEY) ?? {},
+      recording: this.recordingData(now),
     };
   }
 
@@ -227,7 +256,7 @@ export class CockpitPanel {
     cx.notify();
   }
 
-  header(rows, offline, t) {
+  header(rows, offline, recording, t) {
     const summary = headerSummary(rows, { offline, width: this.width ?? BREAKPOINTS.fullSummary });
     return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
       .child(svg(ICONS.gauge).size(14).flex_none().text_color(t.muted))
@@ -236,7 +265,16 @@ export class CockpitPanel {
         .child(div().flex_none().text_color(summary.urgent ? t.blocked : t.dim).when(summary.urgent, (el) => el.font_semibold()).child(summary.lead))
         .when(Boolean(summary.tail), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(` · ${summary.tail}`))))
       .child(this.claudeButton(t))
+      .children([this.micButton(recording, t)].filter(Boolean))
       .child(iconButton("cockpit-close", ICONS.close, `Fermer le Cockpit · ${shortcutHint()}`, t, () => run("layout.hide", { id: COCKPIT_NODE })));
+  }
+
+  // « Enregistrer une réunion », macOS only; it waits while a recording runs (design §12.1).
+  micButton(recording, t) {
+    const mic = micButton(recording.chains, checking() ? "macos" : window()?.platform);
+    if (!mic) return null;
+    return iconButton("cockpit-record", ICONS.mic, mic.tooltip, t, () => openRecordPicker(this.micPointer), { disabled: mic.disabled })
+      .on_mouse_down("left", (event) => { this.micPointer = event.position ?? null; });
   }
 
   // « + Claude », neutral: always there, it says nothing about state (design §6.1).
@@ -679,7 +717,8 @@ export class CockpitPanel {
         const height = size.height / zoom;
         if (width !== this.width || height !== this.height) { this.width = width; this.height = height; cx.notify(); }
       })
-      .child(this.header(rows, data.offline, t))
+      .child(this.header(rows, data.offline, data.recording, t))
+      .children([this.strips.render({ ...data.recording, now, opened: checking() }, t)].filter(Boolean))
       .child(sectionTitle("Agents", t, { count: data.agents.length }))
       .when(showHookNotice, (el) => el.child(this.hookNotice(t)))
       .child(div().id("cockpit-agents-hover").h(listHeight).flex_none().flex().flex_col()

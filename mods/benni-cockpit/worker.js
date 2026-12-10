@@ -22,7 +22,9 @@ import { Launcher, machineIsReady } from "./launcher.js";
 import { syncProjects } from "./projects-store.js";
 import { openLaunchDialog } from "./launch-open.js";
 import { readDiskSpace, DISK_READ_EVERY_MS } from "./disk.js";
-import { Recorder } from "./recorder.js";
+import { Recorder, REVIEW_KEY } from "./recorder.js";
+import { chainToReview } from "./recording-view.js";
+import { openRecordPicker, openFicheWindow } from "./recording-open.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -136,7 +138,8 @@ export class CockpitWorker {
         else if (command === "launch") openLaunchDialog(null);
         else if (command === "resume-all") this.takeRequests(cx, { resumeAll: true });
         else if (command === "stop-recording") cx.spawn(async () => this.recorder.stop(null).catch(() => null));
-        else if (command === "review") run("layout.show", { id: COCKPIT_NODE });
+        else if (command === "record") openRecordPicker(null);
+        else if (command === "review") this.review();
         else if (REQUEST_COMMANDS.has(command)) this.takeRequests(cx);
       }
     });
@@ -144,6 +147,14 @@ export class CockpitWorker {
 
   render() {
     return div();
+  }
+
+  // « Relire la fiche » (a toast, the palette, the tab bar's pill): the fiche named in
+  // shared(REVIEW_KEY) when it has one, else the most urgent; with none, the Cockpit's strips.
+  review() {
+    const chainId = chainToReview(this.recorder.chains, shared(REVIEW_KEY));
+    if (chainId) openFicheWindow(chainId);
+    else run("layout.show", { id: COCKPIT_NODE });
   }
 
   /** The launcher's requests, each run in its own task of this copy. */

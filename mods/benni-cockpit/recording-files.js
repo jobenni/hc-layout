@@ -5,6 +5,9 @@
 
 export const CHAIN_FILES = { audio: "audio.wav", transcript: "transcript.txt", draft: "draft.md" };
 
+/** The recordings root's folder under the app's folder (outside benni/, which the worker watches). */
+export const RECORDINGS_FOLDER = "cockpit-recordings";
+
 const CHAIN_ID = /^[A-Za-z0-9-]+$/;
 
 /** The folder of chain `id` under `root`; an id that could leave the root is refused. */

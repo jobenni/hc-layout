@@ -1,7 +1,22 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, checking } from "herdr";
 import { cockpitButtonState } from "./cockpit-button.js";
+import { pipelinePill } from "./pipeline-pill.js";
+
+// A recording's minutes in the pipeline pill: refreshed this often, only while one records.
+const RECORDING_REFRESH_MS = 15000;
+const RECORDING_PULSE = { from: 1, to: 0.35, period: 1200 };
+
+const localClock = (ms) => {
+  const at = new Date(ms);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+};
+
+const cockpitChains = () => {
+  const chains = shared("benni.cockpit.signal")?.chains;
+  return Array.isArray(chains) ? chains : [];
+};
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -19,9 +34,54 @@ function countPill(count, t, tint = null) {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    if (checking()) return;
+    cx.timer.every(RECORDING_REFRESH_MS, (cx) => {
+      if (cockpitChains().some(chain => chain.state === "recording")) cx.notify();
+    });
+  }
+
+  // Under `herdr-app check` no chain exists: one pill per look, so the check draws them all.
+  pipelinePills(t, stop) {
+    if (!checking()) return [this.pipelinePill(t, stop)].filter(Boolean);
+    const sample = (state) => ({ id: state, state, meeting: "Point hebdo Synovo", startedAt: Date.now() - 12 * 60000 });
+    return [["recording", "ready"], ["failed"], ["ready"], ["transcribing"], ["queued"]]
+      .map((states) => this.pipelinePill(t, stop, states.map(sample)));
+  }
+
+  // The Cockpit's recording chain, most urgent first (benni-cockpit's signal): a click shows the
+  // Cockpit, or reviews a ready or unsent fiche; ■ stops a recording in one click.
+  pipelinePill(t, stop, chains = cockpitChains()) {
+    const pill = pipelinePill(chains, Date.now(), localClock);
+    if (!pill) return null;
+    const alert = pill.look === "alert";
+    const mark = {
+      recording: () => div().size(8).flex_none().rounded_full().bg(t.blocked).loop("opacity", RECORDING_PULSE),
+      spinner: () => svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.muted).spin(900),
+      ring: () => div().size(7).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim),
+      accent: () => div().size(7).flex_none().rounded_full().bg(t.accent),
+      alert: () => div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!"),
+    }[pill.mark]();
+    const open = () => {
+      if (pill.click === "review") { setShared("benni.cockpit.review", pill.chainId); run("benni-cockpit.review"); }
+      else run("layout.show", { id: "cockpit" });
+    };
+    return h_flex().id(`cockpit-pipeline-${pill.chainId}`).h(26).px(8).gap(6).flex_none().items_center().rounded(6).text_size(12)
+      .bg(alert ? t.blocked + "1a" : t.chrome).text_color(alert ? t.blocked : pill.look === "ready" ? t.foreground : t.muted)
+      .when(alert, el => el.font_semibold())
+      .hover(s => s.bg(alert ? t.blocked + "26" : t.hover)).active(s => s.bg(alert ? t.blocked + "33" : t.selected))
+      .on_mouse_down("left", stop).tooltip(pill.tooltip).on_click(open)
+      .child(mark)
+      .child(pill.text)
+      .when(Boolean(pill.more), el => el.child(div().text_size(10.5).font_normal().text_color(t.dim).child(pill.more)))
+      .when(pill.stop, el => el.child(div().w(1).h(14).flex_none().bg(t.blocked + "55"))
+        .child(h_flex().id(`cockpit-pipeline-stop-${pill.chainId}`).size(18).flex_none().items_center().justify_center().rounded(4).bg(t.blocked + "26")
+          .hover(s => s.bg(t.blocked + "40")).tooltip("Arrêter l'enregistrement")
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); run("benni-cockpit.stop-recording"); })
+          .child(div().size(8).rounded(2).bg(t.blocked))));
   }
 
   // The side panel is remembered per space: switching shows that space's choice
@@ -118,6 +178,7 @@ export default class Tabs extends View {
         .on_click(() => run("benni-routines.open"))
         .child(runningRoutines ? svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.working).spin(900) : svg("mods/workspace-chrome/clock.svg").size(14))
         .child("Routines"))
+      .when(Boolean(cockpit) || checking(), el => el.children(this.pipelinePills(t, stop)))
       .when(Boolean(cockpit), el => el.child(h_flex().id("cockpit").h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(12)
         .bg(cockpitOpen ? t.selected : t.chrome).text_color(cockpitOpen ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).on_mouse_down("left", stop).tooltip(cockpitState.tooltip)

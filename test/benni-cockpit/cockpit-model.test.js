@@ -87,6 +87,15 @@ test("the signal's other waits are the launches that failed with no dialog showi
   assert.deepEqual(signalOf([], {}, { failedLaunches: 2 }), { needsYou: 0, others: 2, chains: [] });
 });
 
+test("a fiche ready to review or not sent counts among the other waits, as a launch failure does", () => {
+  const chains = [
+    { id: "c1", state: "ready", meeting: "A", startedAt: NOW },
+    { id: "c2", state: "failed", meeting: "B", startedAt: NOW },
+    { id: "c3", state: "transcribing", meeting: "C", startedAt: NOW },
+  ];
+  assert.equal(signalOf([], {}, { failedLaunches: 1, chains }).others, 3);
+});
+
 test("the signal carries the recording chains it is given, for the tab bar's pipeline pill", () => {
   const chains = [{ id: "c1", state: "recording", meeting: "Point hebdo", startedAt: NOW }];
   assert.deepEqual(signalOf([], {}, { chains }).chains, chains);

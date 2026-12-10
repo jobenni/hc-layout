@@ -4,6 +4,8 @@
   "palette": [
     { "title": "Cockpit : afficher ou masquer", "command": "layout.toggle", "args": { "id": "cockpit" }, "words": "agents tâches disques questions" },
     { "title": "Cockpit : nouvel agent Claude", "command": "benni-cockpit.launch", "words": "claude lancer agent tâche projet worktree" },
-    { "title": "Cockpit : tout reprendre", "command": "benni-cockpit.resume-all", "words": "reprendre tâches agents redémarrage claude" }
+    { "title": "Cockpit : tout reprendre", "command": "benni-cockpit.resume-all", "words": "reprendre tâches agents redémarrage claude" },
+    { "title": "Cockpit : enregistrer une réunion", "command": "benni-cockpit.record", "words": "enregistrer réunion micro transcription fiche teams" },
+    { "title": "Cockpit : relire la fiche", "command": "benni-cockpit.review", "words": "fiche réunion relire valider envoyer artefact notes" }
   ]
 }
