@@ -1006,7 +1006,7 @@ export default class Spaces extends View {
       const found = await forge.readPullRequest(branch);
       const pr = found ? { ...found, tracker: forge.name } : null;
       this.pullRequests[prKey] = { ...before, pr, tracker: forge.name, answered: true, at: Date.now(), loading: false };
-      if (before?.at && a) this.announcePullRequestChange(before.pr, pr, a);
+      if (before?.at && a) this.announcePullRequestChange(prKey, before.pr, pr, a);
       if (pr && this.lifecycle[prKey]?.handed) this.lifecycle[prKey].handed = forgetSolved(prKey, pr, this.lifecycle[prKey].handed);
       if (pr && a) this.announceProblems(prKey, pr, a);
     } catch {
@@ -1016,13 +1016,14 @@ export default class Spaces extends View {
   }
 
   // Only a change seen while running: a CI that just failed, a PR that just merged.
-  announcePullRequestChange(was, pr, a) {
+  announcePullRequestChange(prKey, was, pr, a) {
     if (!pr) return;
     const focus = { name: "pane.focus", args: { pane: a.pane } };
     if (pr.state === "MERGED" && was?.state !== "MERGED") {
       notify({ title: `PR #${pr.number} fusionnée`, body: `${pr.title}\n« Nettoyer » sur la carte de ${a.space_name} retire son worktree et sa branche.`, level: "success", action: focus });
     } else if (pr.state === "OPEN" && checksOutcome(pr) === "failure" && checksOutcome(was) !== "failure") {
-      const button = problemsOf(pr).length ? "Confier à l'agent" : "Corriger la CI";
+      // The card offers « Confier à l'agent » only while a problem was not handed to the agent yet.
+      const button = unhandedProblems(prKey, pr, this.lifecycle[prKey]?.handed ?? {}).length ? "Confier à l'agent" : "Corriger la CI";
       notify({ title: `CI en échec sur #${pr.number}`, body: `${pr.title}\n« ${button} » sur la carte l'envoie à l'agent.`, level: "error", action: focus });
     }
   }
