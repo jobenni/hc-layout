@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   admit, startable, start, finish, cancel, requestOfFile, isSafeId, truncateOutput, prune, resultMessage, delegationRunArgs, outputOfRead, attach, markNotified,
-  unmarkNotified, resultDelivery, delegationsFileOf,
+  unmarkNotified, resultDelivery, delegationsFileOf, terminalsRunningDelegationsOn,
 } from "../../mods/benni-cockpit/delegations.js";
 
 const T0 = Date.parse("2026-12-10T14:00:00Z");
@@ -34,13 +34,25 @@ test("a third delegation stays queued while two run", () => {
   assert.deepEqual(startable(file.delegations, { isReady: () => true }).map((delegation) => delegation.id), ["d3"]);
 });
 
-test("a request coming from a delegation is refused, never queued, and the refusal is kept for deleg status", () => {
-  const marked = admit(null, request("d1", { fromDelegation: "d0" }), T0);
-  assert.equal(marked.refused, "Une délégation ne peut pas en demander une autre.");
-  assert.equal(statusOf(marked.file, "d1"), "refused");
-  const fromItsTerminal = admit(null, request("d2", { from: { session: null, terminal: "wsl/t9" } }), T0, { delegationTerminals: new Set(["wsl/t9"]) });
-  assert.equal(statusOf(fromItsTerminal.file, "d2"), "refused");
-  assert.deepEqual(startable([...marked.file.delegations, ...fromItsTerminal.file.delegations], { isReady: () => true }), []);
+test("a request sent from the terminal a delegation runs in is refused, never queued, and the refusal is kept for deleg status", () => {
+  // A delegation running on wsl, recorded under its app address, and a request deleg wrote there with the bare HC_TERMINAL_ID.
+  const running = attach(start(admitAll(["d0"]), "d0", T0), "d0", "wsl/t9");
+  const delegationTerminals = terminalsRunningDelegationsOn(running.delegations, "wsl");
+  const fromItsTerminal = admit(running, request("d1", { from: { session: null, terminal: "t9" } }), T0, { delegationTerminals });
+  assert.equal(fromItsTerminal.refused, "Une délégation ne peut pas en demander une autre.");
+  assert.equal(statusOf(fromItsTerminal.file, "d1"), "refused");
+  assert.deepEqual(startable(fromItsTerminal.file.delegations, { isReady: () => true }).map((delegation) => delegation.id), []);
+  const sameIdHere = admit(running, request("d2", { from: { session: null, terminal: "t9" } }), T0, { delegationTerminals: terminalsRunningDelegationsOn(running.delegations, null) });
+  assert.equal(statusOf(sameIdHere.file, "d2"), "queued", "t9 on this computer is another terminal");
+});
+
+test("only running delegations' terminals count, as the bare ids of the machine asked about", () => {
+  let file = admitAll(["a", "b", "c"]);
+  file = attach(start(file, "a", T0), "a", "wsl/t9");
+  file = attach(start(file, "b", T0), "b", "t3");
+  file = finish(attach(start(file, "c", T0), "c", "wsl/t4"), "c", { exitCode: 0 }, T0 + MINUTE);
+  assert.deepEqual([...terminalsRunningDelegationsOn(file.delegations, "wsl")], ["t9"]);
+  assert.deepEqual([...terminalsRunningDelegationsOn(file.delegations, null)], ["t3"]);
 });
 
 test("a request file is read under the id of its name; one that can't run is refused with its reason", () => {

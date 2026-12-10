@@ -68,16 +68,27 @@ export function requestOfFile(id, text) {
 export const CHAIN_REFUSED = "Une délégation ne peut pas en demander une autre.";
 
 /**
+ * The bare terminal ids, on `machine` (null: this computer), of the terminals running delegations
+ * run in: what `deleg` writes as a request's `from.terminal` (its HC_TERMINAL_ID) there.
+ */
+export function terminalsRunningDelegationsOn(delegations, machine) {
+  const addresses = delegations.filter((delegation) => delegation.status === "running" && delegation.terminal).map((delegation) => delegation.terminal);
+  return new Set(addresses
+    .filter((address) => (machine ? address.startsWith(`${machine}/`) : !address.includes("/")))
+    .map((address) => (machine ? address.slice(machine.length + 1) : address)));
+}
+
+/**
  * { file, refused }: the file with `request` queued (once per id), or kept as refused with its
- * French reason when it comes from a delegation: marked so by `deleg`, or sent from one of
- * `delegationTerminals` (the app addresses of the terminals delegations run in).
+ * French reason when it is sent from one of `delegationTerminals` (terminalsRunningDelegationsOn
+ * of the requesting machine). `deleg` itself refuses to run inside a delegation.
  */
 export function admit(file, request, now, { delegationTerminals = new Set() } = {}) {
   const delegations = delegationsIn(file);
   if (delegations.some((delegation) => delegation.id === request.id)) return { file, refused: null };
   const refused = request.problem
-    ?? (request.fromDelegation || delegationTerminals.has(request.from?.terminal) ? CHAIN_REFUSED : null);
-  const { fromDelegation, problem, ...fields } = request;
+    ?? (delegationTerminals.has(request.from?.terminal) ? CHAIN_REFUSED : null);
+  const { problem, ...fields } = request;
   const delegation = {
     ...fields, status: refused ? "refused" : "queued", exitCode: null, output: "", error: refused ?? "", terminal: null, notified: false,
     createdAt: request.createdAt ?? iso(now), startedAt: null, finishedAt: refused ? iso(now) : null,

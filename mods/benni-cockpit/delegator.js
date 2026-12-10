@@ -9,7 +9,7 @@ import { contractFolder } from "./agent-contracts.js";
 import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
 import {
-  admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, delegationsFileOf, requestOfFile, isSafeId, resultMessage,
+  admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, delegationsFileOf, terminalsRunningDelegationsOn, requestOfFile, isSafeId, resultMessage,
   delegationRunArgs, outputOfRead, truncateOutput,
 } from "./delegations.js";
 import { runAddressOf, terminalOutcomeOf } from "./capture.js";
@@ -109,15 +109,6 @@ export class Delegator {
     return written;
   }
 
-  /** The app addresses of the terminals delegations run in, as `machine`'s bare ids. */
-  delegationTerminalsOn(machine) {
-    const addresses = Object.values(this.files).flatMap((file) => file.delegations)
-      .filter((delegation) => delegation.status === "running" && delegation.terminal).map((delegation) => delegation.terminal);
-    return new Set(addresses
-      .filter((address) => (machine ? address.startsWith(`${machine}/`) : !address.includes("/")))
-      .map((address) => (machine ? address.slice(machine.length + 1) : address)));
-  }
-
   /**
    * One look at a requesting machine: claims its new requests and admits them, applies its cancel
    * markers, prunes, then starts what may start, follows what runs and sends what ended. Never
@@ -156,7 +147,7 @@ export class Delegator {
     const requests = paths.map((path) => ({ path, id: delegationIdOf(path) })).filter(({ id }) => isSafeId(id))
       .map(({ path, id }) => requestOfFile(id, texts[path] ?? "").request);
     const known = new Set(machines().map((entry) => entry.name).filter(Boolean));
-    const delegationTerminals = this.delegationTerminalsOn(machine);
+    const delegationTerminals = terminalsRunningDelegationsOn(Object.values(this.files).flatMap((file) => file.delegations), machine);
     const now = Date.now();
     const file = await this.change(key, (current) => {
       let next = requests.reduce((file, request) => admit(file, request, now, { delegationTerminals }).file, current);
