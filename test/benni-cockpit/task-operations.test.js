@@ -58,11 +58,14 @@ test("git rev-parse tells a linked worktree, with its root and main checkout, fr
   assert.deepEqual(checkoutOf("/c/bare-ish\n/c/repo.git\n/c/repo.git/worktrees/x\n"), { root: "/c/bare-ish", main: "/c/repo.git", linked: true });
 });
 
-test("a task's own space is closed whole; in a space with other tabs only its tab closes", () => {
-  const own = { id: "s1", tabs: [{ id: "t1" }] };
-  const shared = { id: "s2", tabs: [{ id: "t2" }, { id: "t3" }] };
-  assert.deepEqual(closeTarget(own, "t1"), { command: "space.close", args: { id: "s1", confirmed: true } });
-  assert.deepEqual(closeTarget(shared, "t3"), { command: "tab.close", args: { id: "t3", confirmed: true } });
+test("an agent alone in its space closes the space; alone in its tab, only the tab; beside other panes, only its pane", () => {
+  const own = { id: "s1", tabs: [{ id: "t1", panes: 1 }] };
+  const shared = { id: "s2", tabs: [{ id: "t2", panes: 1 }, { id: "t3", panes: 1 }] };
+  const split = { id: "s3", tabs: [{ id: "t4", panes: 3 }] };
+  assert.deepEqual(closeTarget(own, { tab: "t1", pane: "p1" }), { command: "space.close", args: { id: "s1", confirmed: true } });
+  assert.deepEqual(closeTarget(shared, { tab: "t3", pane: "p3" }), { command: "tab.close", args: { id: "t3", confirmed: true } });
+  assert.deepEqual(closeTarget(split, { tab: "t4", pane: "p6" }), { command: "pane.close", args: { pane: "p6" } });
+  assert.deepEqual(closeTarget({ id: "s4", tabs: [{ id: "t5", panes: 2 }, { id: "t6", panes: 1 }] }, { tab: "t5", pane: "p8" }), { command: "pane.close", args: { pane: "p8" } });
 });
 
 test("a paused task resumes its conversation; without a session it starts a new one; its folder gone, it says where", () => {

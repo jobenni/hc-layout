@@ -83,12 +83,15 @@ export function checkoutOf(stdout) {
 }
 
 /**
- * What closes a task's agent (`space.close` ends every terminal in it): its space when the tab is
- * the space's only one, else only its tab, so a task linked in a shared space leaves the rest open.
+ * What closes a task's agent (`agent`: { tab, pane }) and nothing else: its pane when its tab holds
+ * other panes, else its tab, or its space when that tab is the space's only one (closing the last
+ * pane or tab is left to the commands that say what they do with it).
  */
-export function closeTarget(space, tabId) {
+export function closeTarget(space, agent) {
+  const tab = (space.tabs ?? []).find((candidate) => candidate.id === agent.tab);
+  if ((tab?.panes ?? 1) > 1) return { command: "pane.close", args: { pane: agent.pane } };
   if ((space.tabs ?? []).length <= 1) return { command: "space.close", args: { id: space.id, confirmed: true } };
-  return { command: "tab.close", args: { id: tabId, confirmed: true } };
+  return { command: "tab.close", args: { id: agent.tab, confirmed: true } };
 }
 
 /**

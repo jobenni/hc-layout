@@ -323,12 +323,12 @@ export class Launcher {
     }
   }
 
-  /** Closes the task's agent (its space, or only its tab in a shared space); false when it has none. */
+  /** Closes the task's agent (its pane, tab or space: closeTarget); false when it has none. */
   closeAgentOf(machineKey, task) {
     const agent = this.agentOf(machineKey, task);
     const space = agent ? spaces().find((candidate) => candidate.id === agent.space) : null;
     if (!space) return false;
-    const { command, args } = closeTarget(space, agent.tab);
+    const { command, args } = closeTarget(space, agent);
     run(command, args);
     return true;
   }
