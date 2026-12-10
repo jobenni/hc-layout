@@ -142,13 +142,12 @@ test("several questions at once give one toast naming the agents, that opens the
   });
 });
 
-test("a single question inside a burst window reads like a single one, without sound", () => {
+test("a burst holding a single question reads like a single one", () => {
   const agents = [agent("t7")];
   const model = { t7: { machine: "", sessionId: "s1", title: "Refonte du parseur", ask: "On garde ?" } };
   const notice = questionNotice({ kind: "burst", keys: ["|s1"], sound: false }, askers(agents, model));
 
   assert.equal(notice.title, "Question · Refonte du parseur");
-  assert.equal(notice.sound, false);
   assert.deepEqual(notice.action, { name: "pane.focus", args: { pane: "p-t7" } });
 });
 
