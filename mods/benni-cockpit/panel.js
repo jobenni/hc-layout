@@ -28,6 +28,10 @@ import { tasksToResume, sessionTerminal } from "./task-operations.js";
 import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
 import { openLaunchDialog } from "./launch-open.js";
 import { machineOfKey } from "./machine-files.js";
+import { DELEGATIONS_KEY } from "./delegator.js";
+import { delegationsView } from "./delegations-view.js";
+import { DelegationsSection } from "./delegations-section.js";
+import { delegationsSample } from "./delegations-sample.js";
 import {
   ICONS, sectionTitle, countPill, iconButton, stepButton, statusMark, statusColumn, ALERT_FILL, alertBar, notice, confirmCard,
   scrollBody, bar, chip, textButton, popupSurface, popupRow,
@@ -69,9 +73,10 @@ function storedList(name) {
 
 /**
  * The Cockpit column (layout block `cockpit`, role "panel"): a header with who waits, the Agents
- * section (at most 45 % of the card), then Tâches, then the pinned Disques footer. It draws what the
- * worker publishes (shared "benni.cockpit.agents", "benni.cockpit.hook", "benni.machines.tasks",
- * "benni.cockpit.disks") with Herdr's live agents,
+ * section (at most 45 % of the card), then Tâches, then Délégations while there are some, then the
+ * pinned Disques footer. It draws what the worker publishes (shared "benni.cockpit.agents",
+ * "benni.cockpit.hook", "benni.machines.tasks", "benni.cockpit.delegations", "benni.cockpit.disks")
+ * with Herdr's live agents,
  * writes tasks.json for its own clicks through tasks-store.js, and never acts on mod commands.
  */
 export class CockpitPanel {
@@ -104,6 +109,7 @@ export class CockpitPanel {
     this.withoutAgent = {}; // task key -> since when that running task has had no agent
     this.startedAt = Date.now();
     this.strips = new RecordingStrips();
+    this.delegations = new DelegationsSection();
     this.micPointer = null; // where the mic button was pressed, so the picker opens under it
     if (checking()) return;
     cx.timer.after(SKELETON_AFTER_MS, (cx) => cx.notify());
@@ -140,7 +146,7 @@ export class CockpitPanel {
 
   // Everything one render needs, from Herdr and the worker, or the check's sample.
   readData(now) {
-    if (checking()) return { ...checkSample(now), recording: this.recordingData(now) };
+    if (checking()) return { ...checkSample(now), recording: this.recordingData(now), delegations: delegationsSample(now) };
     const liveTerminals = terminals();
     const reports = new Map(liveTerminals.map((terminal) => [terminal.address, terminal.report]));
     const model = shared(AGENTS_KEY);
@@ -160,6 +166,7 @@ export class CockpitPanel {
       machines: machines(),
       disks: shared(DISKS_KEY) ?? {},
       recording: this.recordingData(now),
+      delegations: shared(DELEGATIONS_KEY) ?? {},
     };
   }
 
@@ -657,6 +664,28 @@ export class CockpitPanel {
     ];
   }
 
+  /** { title, taskId, pane } of the agent that asked for a delegation: live, else its task by session. */
+  delegationRequester(row, data, links) {
+    const agent = data.agents.find((candidate) => candidate.address === row.fromAddress);
+    const task = (agent ? this.linkedTask(links.byAgent[agent.address], data.tasks) : null)
+      ?? (row.session ? (tasksByMachine(data.tasks)[row.requester] ?? []).find((candidate) => candidate.sessionId === row.session) : null)
+      ?? null;
+    return { title: data.model[row.fromAddress]?.title || task?.title || "", taskId: task?.id ?? null, pane: agent?.pane ?? null };
+  }
+
+  delegationsSection(data, links, now, t) {
+    const view = delegationsView(data.delegations, { now, offline: data.offline });
+    if (!view) return [];
+    if (checking() && this.delegations.open.size === 0) {
+      this.delegations.open = new Set(view.rows.filter((row) => row.mark === "running" || row.mark === "failed").map((row) => row.key));
+      this.delegations.armed = view.rows.find((row) => row.mark === "running")?.key ?? null;
+    }
+    return [
+      div().h(1).mx(10).my(4).flex_none().bg(t.border),
+      this.delegations.render(view, { now, describe: (row) => this.delegationRequester(row, data, links), focusAgent: focusPane }, t),
+    ];
+  }
+
   // The Agents list's height: its content, at most AGENTS_SHARE of the card's body (design §4.3).
   agentsCap() {
     if (!this.height) return null;
@@ -729,6 +758,7 @@ export class CockpitPanel {
         })), { alwaysBar: content > listHeight })))
       .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
       .child(this.tasks.render(checking() ? { ...tasksView, ...data.tasksView } : tasksView, t))
+      .children(this.delegationsSection(data, links, now, t))
       .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
       .child(disksSection(diskRows({ machines: data.machines, disks: data.disks, now }), t, { pulse: checking() || now - this.startedAt >= SKELETON_AFTER_MS }));
   }

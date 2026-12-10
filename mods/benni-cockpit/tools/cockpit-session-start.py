@@ -2,7 +2,7 @@
 
 In a Herdr terminal (HC_TERMINAL_ID set) it binds the terminal to the Claude session in
 <appdir>/benni/cockpit/terminals/<terminal>.json, labels the terminal `session=<id>` through `hc`
-when it can, and prints the contract with this session's absolute paths: Claude Code adds a
+when it can, and prints the contract with this session's absolute paths (deleg included): Claude Code adds a
 hook's plain stdout to the conversation. Anywhere else, or on any doubt, it prints nothing.
 It always exits 0, so it never keeps a session from starting. Standard library only.
 """
@@ -37,6 +37,11 @@ def contract_text(folder, session):
         "écris-y ta question puis termine ton tour. Efface ce fichier dès qu'il a répondu.\n"
         "- Tâches : pour proposer une idée ou une tâche sans interrompre Johan, ajoute une ligne "
         f"« idée : <titre> » ou « à faire : <titre> » à {folder}/inbox/{session}.md.\n"
+        "- Délégation : pour lancer une commande de build ou de test sur une autre machine Herdr, pousse ta branche "
+        f"puis lance « python3 -I {os.path.join(os.path.dirname(folder), 'bin', 'deleg.py')} create --on <machine> -- <commande> », "
+        "qui affiche l'identifiant de la délégation. Le résultat sera tapé dans ce terminal une fois la commande finie ; "
+        "« status <id> », « result <id> » et « cancel <id> » avec le même outil. Deux délégations tournent au plus à la fois ; "
+        "jamais Claude sur l'autre machine, jamais de délégation depuis une délégation.\n"
         "Ne parle pas de ces fichiers dans tes réponses.\n"
     )
 

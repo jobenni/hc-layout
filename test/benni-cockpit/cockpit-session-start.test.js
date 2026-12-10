@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../../mods/benni-cockpit/tools/cockpit-session-start.py", import.meta.url));
@@ -47,6 +47,7 @@ const contractText = (D, S) =>
 - Compte rendu : ${D}/reports/${S}.md : cinq lignes au plus, réécrit à chaque fin de tour ou quand tu es bloqué.
 - Question : ${D}/asks/${S}.md : quand tu as besoin de Johan, écris-y ta question puis termine ton tour. Efface ce fichier dès qu'il a répondu.
 - Tâches : pour proposer une idée ou une tâche sans interrompre Johan, ajoute une ligne « idée : <titre> » ou « à faire : <titre> » à ${D}/inbox/${S}.md.
+- Délégation : pour lancer une commande de build ou de test sur une autre machine Herdr, pousse ta branche puis lance « python3 -I ${dirname(D)}/bin/deleg.py create --on <machine> -- <commande> », qui affiche l'identifiant de la délégation. Le résultat sera tapé dans ce terminal une fois la commande finie ; « status <id> », « result <id> » et « cancel <id> » avec le même outil. Deux délégations tournent au plus à la fois ; jamais Claude sur l'autre machine, jamais de délégation depuis une délégation.
 Ne parle pas de ces fichiers dans tes réponses.
 `;
 

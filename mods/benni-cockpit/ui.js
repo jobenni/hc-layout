@@ -20,6 +20,7 @@ export const ICONS = {
   gitBranch: "mods/workspace-chrome/git-branch.svg",
   search: "mods/workspace-chrome/search.svg",
   check: "mods/workspace-chrome/check.svg",
+  send: "mods/benni-cockpit/icons/send.svg",
 };
 
 const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };

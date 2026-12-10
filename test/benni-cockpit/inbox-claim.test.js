@@ -50,3 +50,12 @@ test("a second claim at the same time finds nothing left to take", () => {
   assert.equal(claim(dir).length, 1);
   assert.deepEqual(claim(dir, NOW + 1), []);
 });
+
+test("given an extension, the same claim takes the delegation requests (<id>.json) instead", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cockpit-deleg-requests-"));
+  writeFileSync(join(dir, "a1b2c3d4.json"), "{}\n");
+  writeFileSync(join(dir, "s1.md"), "idée : x\n");
+  const result = spawnSync("sh", ["-c", INBOX_CLAIM_SCRIPT, "sh", dir, String(NOW), "json"], { encoding: "utf8" });
+  assert.deepEqual(claimedPaths(result.stdout), [join(dir, `a1b2c3d4.json.taking-${NOW}`)]);
+  assert.ok(existsSync(join(dir, "s1.md")));
+});

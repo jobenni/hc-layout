@@ -25,6 +25,7 @@ import { readDiskSpace, DISK_READ_EVERY_MS } from "./disk.js";
 import { Recorder, REVIEW_KEY } from "./recorder.js";
 import { chainToReview } from "./recording-view.js";
 import { openRecordPicker, openFicheWindow } from "./recording-open.js";
+import { Delegator } from "./delegator.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -48,9 +49,12 @@ const TAB_RENAME_AGAIN_MS = 10000;
 const REQUESTS_LOOK_MS = 2000;
 // A machine that comes back has its disk read within this delay.
 const MACHINES_LOOK_MS = 2000;
-const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean", "record-now"]);
+const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean", "record-now", "deleg-now"]);
 // A running capture or transcription is looked at this often.
 const RECORDING_WATCH_MS = 3000;
+// Machines with a delegation queued, running or not yet answered are looked at this often; every
+// ready machine on the tasks' timer, and this computer as soon as an agent drops a file there.
+const DELEGATIONS_LOOK_MS = 5000;
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
 
@@ -69,7 +73,8 @@ function storedList(name) {
  * checks the Claude settings for the hook, keeps the tools in benni/bin/ and the open state. It
  * also reads each machine's tasks.json, imports the agents' proposals from their inbox, and keeps
  * a linked task's session, title and tab name in step with its agent, reads every machine's
- * free disk space, and runs the meeting recording chains (recorder.js).
+ * free disk space, runs the meeting recording chains (recorder.js) and the agents' delegations
+ * (delegator.js).
  */
 export class CockpitWorker {
   init(cx) {
@@ -93,10 +98,15 @@ export class CockpitWorker {
     this.tabRenames = new Map(); // tab id -> { name, at } last asked for
     this.unseenFailures = new Set(); // launch requests that failed with no dialog showing them, until the column shows
     this.recorder = new Recorder({ onChange: () => this.publish(null, null) });
+    this.delegator = new Delegator();
     this.launcher = new Launcher({
       agentsModel: () => shared(AGENTS_KEY),
       onUnseenFailure: (id) => this.unseenFailures.add(id),
-      runOther: (request) => (request.kind.startsWith("record-") ? this.recorder.run(request) : null),
+      runOther: (request) => {
+        if (request.kind.startsWith("record-")) return this.recorder.run(request);
+        if (request.kind === "deleg-cancel") return this.delegator.cancelNow(request.requester ?? "", request.delegationId);
+        return null;
+      },
     });
     this.launcher.startUp();
     const disks = shared(DISKS_KEY);
@@ -123,6 +133,9 @@ export class CockpitWorker {
     cx.timer.every(OPEN_STATE_MS, () => this.keepOpenState());
     cx.timer.every(REQUESTS_LOOK_MS, (cx) => this.takeRequests(cx));
     cx.spawn(async () => this.recorder.startUp());
+    cx.timer.every(DELEGATIONS_LOOK_MS, (cx) => {
+      for (const key of this.delegator.activeKeys()) this.lookAtDelegations(machineOfKey(key), cx);
+    });
     cx.timer.every(RECORDING_WATCH_MS, (cx) => {
       if (this.recorder.chains.some((chain) => chain.terminal)) cx.spawn(async () => this.recorder.watch());
     });
@@ -270,6 +283,7 @@ export class CockpitWorker {
           if (batch.some((path) => path === root || path === `${root}/tasks.json`)) this.syncTasksOn(null, cx);
           if (batch.some((path) => path === root || path === `${root}/projects.json`)) this.syncProjectsOn(null, cx);
           if (batch.some((path) => path === root || path.startsWith(`${root}/cockpit/inbox`))) this.importInbox(null, cx);
+          if (batch.some((path) => path === root || path.startsWith(`${root}/cockpit/deleg`))) this.lookAtDelegations(null, cx);
         }
       }
     });
@@ -407,8 +421,15 @@ export class CockpitWorker {
     for (const machine of [null, ...named]) {
       this.syncTasksOn(machine, cx);
       this.syncProjectsOn(machine, cx);
-      if (machineIsReady(machine)) this.importInbox(machine, cx);
+      if (machineIsReady(machine)) {
+        this.importInbox(machine, cx);
+        this.lookAtDelegations(machine, cx);
+      }
     }
+  }
+
+  lookAtDelegations(machine, cx) {
+    cx.spawn(async () => this.delegator.look(machine));
   }
 
   syncTasksOn(machine, cx) {

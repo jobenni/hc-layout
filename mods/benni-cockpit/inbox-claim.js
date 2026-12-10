@@ -3,13 +3,14 @@
 // claim older than INBOX_STALE_SECONDS, left by an import that died, is taken again. Run as
 // exec("sh", ["-c", INBOX_CLAIM_SCRIPT, "sh", <inbox folder>, <now in seconds>], { on }); it prints
 // the claimed paths, one per line. The claimed files are deleted once tasks.json holds them.
+// A third argument names another extension: "json" claims the delegation requests the same way.
 
 export const INBOX_STALE_SECONDS = 600;
 
 export const INBOX_CLAIM_SCRIPT = [
-  'dir=$1 now=$2',
+  'dir=$1 now=$2 ext=${3:-md}',
   '[ -d "$dir" ] || exit 0',
-  'for file in "$dir"/*.md "$dir"/*.md.taking-*; do',
+  'for file in "$dir"/*."$ext" "$dir"/*."$ext".taking-*; do',
   '  [ -f "$file" ] || continue',
   '  case "$file" in',
   '    *.taking-*)',
