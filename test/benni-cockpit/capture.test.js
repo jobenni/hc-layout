@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   audioDevicesOf, captureDevice, recordingConfigOf, captureRunArgs, transcribeRunArgs, runAddressOf, terminalOutcomeOf, failureLineOf,
-  keptAtRestart, forgetCommands,
+  keptAtRestart, forgetCommands, killLeftNothingRunning,
 } from "../../mods/benni-cockpit/capture.js";
 
 // `ffmpeg -hide_banner -f avfoundation -list_devices true -i ""` on Johan's Mac mini (ffmpeg 9.1,
@@ -78,4 +78,10 @@ test("a finished terminal is only removed; one whose state is unknown is killed 
   assert.deepEqual(forgetCommands("t9", terminalOutcomeOf('{"address":"t9","state":"finished","exit_code":1}')), [["rm", "t9"]]);
   assert.deepEqual(forgetCommands("t9", null), [["kill", "t9"], ["rm", "t9"]]);
   assert.deepEqual(forgetCommands("t9", { live: true, exitCode: null, reason: null }), [["kill", "t9"], ["rm", "t9"]]);
+});
+
+test("a kill leaves nothing running when hc did it, or says the terminal is unknown or finished; any other answer may leave ffmpeg recording", () => {
+  for (const code of [0, 3, 11]) assert.equal(killLeftNothingRunning({ code }), true, String(code));
+  assert.equal(killLeftNothingRunning({ code: 1 }), false);
+  assert.equal(killLeftNothingRunning(null), false);
 });

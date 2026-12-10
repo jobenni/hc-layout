@@ -10,7 +10,7 @@ import { agendaPrompt, parseAgenda, parisDay, agendaAfterRestart, AGENDA_TOOLS }
 import { claudePrintCommand, printedResult } from "./claude-print.js";
 import {
   recordingConfigOf, audioDevicesOf, captureDevice, LIST_DEVICES_ARGS, captureRunArgs, transcribeRunArgs, runAddressOf,
-  terminalOutcomeOf, failureLineOf, keptAtRestart, forgetCommands,
+  terminalOutcomeOf, failureLineOf, keptAtRestart, forgetCommands, killLeftNothingRunning,
 } from "./capture.js";
 import { consigneOf, fichePrompt, ficheText, writePrompt, parseWriteResult, WRITE_TOOLS, COCKPIT_ARTIFACT } from "./fiche.js";
 import {
@@ -67,10 +67,17 @@ async function terminalOutput(address) {
   return read?.code === 0 ? read.stdout : "";
 }
 
-/** Lets go of a chain's terminal (forgetCommands): only removed when `outcome` says it finished, else killed first. */
+/**
+ * Lets go of a chain's terminal (forgetCommands): only removed when `outcome` says it finished, else
+ * killed first. False when the kill may have left it running: the chain then keeps it and watches on.
+ */
 async function forgetTerminal(address, outcome) {
-  if (!address) return;
-  for (const args of forgetCommands(address, outcome)) await hc(args).catch(() => null);
+  if (!address) return true;
+  for (const args of forgetCommands(address, outcome)) {
+    const result = await hc(args).catch(() => null);
+    if (args[0] === "kill" && !killLeftNothingRunning(result)) return false;
+  }
+  return true;
 }
 
 /** Whether the terminal still runs after up to `seconds` one-second looks. */
@@ -378,7 +385,7 @@ export class Recorder {
   async watchCapture(chain, outcome) {
     if (outcome.live || this.stopping.has(chain.id) || this.chain(chain.id)?.state !== "recording") return;
     const reason = failureLineOf(await terminalOutput(chain.terminal)) || (outcome.exitCode === null ? "le terminal de l'enregistrement a disparu" : `ffmpeg s'est arrêté (code ${outcome.exitCode})`);
-    await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome);
+    if (!(await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome))) return;
     if (Date.now() - chain.startedAt < START_FAILURE_MS) {
       this.change((chains) => abandon(chains, chain.id));
       await deleteChainFiles(shellFiles, recordingsRoot(), chain.id).catch(() => {});
@@ -408,7 +415,7 @@ export class Recorder {
     const reason = outcome.exitCode === 0 ? "transcript vide"
       : outcome.exitCode === null ? "le terminal de la transcription a disparu"
       : `whisper-cli a échoué (code ${outcome.exitCode})`;
-    await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome);
+    if (!(await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome))) return;
     this.change((chains) => transcriptionFailed(chains, chain.id, reason));
     this.toast("transcription-failed", chain.id);
     this.pump();

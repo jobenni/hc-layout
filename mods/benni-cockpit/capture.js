@@ -116,6 +116,13 @@ export function forgetCommands(address, outcome) {
   return [["kill", address], ["rm", address]];
 }
 
+// hc's exit codes for a terminal it does not know (not_found) or that already ended (finished), per hc --skill.
+const HC_NOT_FOUND = 3;
+const HC_FINISHED = 11;
+
+/** Whether `hc kill`'s result (null when it threw) leaves nothing running in the terminal. */
+export const killLeftNothingRunning = (result) => [0, HC_NOT_FOUND, HC_FINISHED].includes(result?.code);
+
 /** The line that tells why a program failed: its first error line, else its last line. */
 export function failureLineOf(output) {
   const lines = String(output ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
