@@ -1,13 +1,12 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Select, Popup } from "gpui-base";
-import { props, theme, pickFolder, exec, checking, nextCommand, machines, run } from "herdr";
+import { props, theme, pickFolder, exec, checking, nextCommand, machines } from "herdr";
 import { readStore, readAllStores, changeRoutines, changeRuns, syncStore, storeState, clockOf, blankRoutine, MODELS, EFFORTS, DEFAULT_KEPT_RUNS } from "./store.js";
 import { PRESETS, WEEKDAYS, INTERVAL_MAX_MINUTES, describeSchedule, scheduleError, normalizeSchedule, timesOf, nextRunOf, formatWhen, formatDuration, startOfMinute } from "./schedule.js";
 import { startRun, purgeOldRuns, focusRunTab, resumeInTab, closeRunTab, cleanWorktree, removeRunFiles } from "./runs.js";
-import { screenTarget, findScreenPane } from "./scheduler.js";
+import { screenTarget } from "./scheduler.js";
 
 const SPINNER = "mods/workspace-chrome/spinner.svg";
-const CLOCK = "mods/workspace-chrome/clock.svg";
 const CLOSE = "mods/pane/close.svg";
 const BRANCH = "mods/workspace-chrome/git-branch.svg";
 const TRASH = "mods/workspace-chrome/x.svg";
@@ -89,11 +88,6 @@ export class RoutinesScreen {
     this.highlightedRun = record.id;
     if (record.print) this.expandedRun = record.id;
     cx.notify();
-  }
-
-  close() {
-    const pane = props()?.pane ?? findScreenPane()?.pane;
-    if (pane) run("pane.close", { pane });
   }
 
   // This computer, then every machine Herdr knows or whose routines were read.
@@ -359,20 +353,12 @@ export class RoutinesScreen {
   render(cx) {
     const t = theme();
     const { routines, runs } = readStore(this.machine);
-    const running = runs.filter((r) => r.status === "running").length;
     const { writable, why } = this.reach();
     return v_flex().id("routines-screen").size_full().bg(t.canvas).text_color(t.foreground).text_size(13)
       .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx))
-      .child(h_flex().id("routines-header").h(42).flex_none().px(14).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-        .child(svg(CLOCK).size(15).text_color(t.accent))
-        .child(div().text_size(14).font_semibold().child("Routines"))
-        .child(div().text_size(11.5).text_color(t.dim)
-          .child(`${routines.length} routine${routines.length > 1 ? "s" : ""}${running ? ` · ${running} en cours` : ""}`))
-        .child(this.machinePicker(t))
-        .child(div().flex_1())
-        .child(h_flex().id("routines-close").size(26).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
-          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Fermer")
-          .on_click(() => this.close()).child(svg(CLOSE).size(12))))
+      .when(this.machineChoices().length > 1, (el) => el.child(h_flex().id("routines-header").h(42).flex_none().px(14).gap(10).items_center()
+        .bg(t.chrome).border_b(1).border_color(t.border)
+        .child(this.machinePicker(t))))
       .when(!writable, (el) => el.child(div().flex_none().mx(8).mt(8).px(10).py(6).rounded(7).bg(t.ansi1 + "12").border_1().border_color(t.ansi1 + "55")
         .text_size(11.5).text_color(t.ansi1).child(why)))
       .child(h_flex().flex_1().min_h(0).p(8).gap(8).items_start()
@@ -382,7 +368,6 @@ export class RoutinesScreen {
 
   machinePicker(t) {
     const choices = this.machineChoices();
-    if (choices.length < 2) return div();
     return h_flex().gap(4).items_center().children(choices.map((machine) => {
       const chosen = machine === this.machine;
       const connected = !machine || machines().find((m) => m.name === machine)?.layout === "ready";

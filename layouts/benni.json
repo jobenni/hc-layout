@@ -191,7 +191,7 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "sheet-pane"
+                      "mod": "benni-pane"
                     },
                     "reveal": "always",
                     "height": 32,
