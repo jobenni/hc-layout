@@ -57,14 +57,18 @@ export const drafted = (chains, id) => move(chains, id, ["drafting"], () => ({ s
 /** « Valider et envoyer »: the only way to « sending »; nothing is written before. */
 export const validate = (chains, id) => move(chains, id, ["ready"], () => ({ state: "sending", error: "" }));
 
-/** The write into the artefact failed with `reason`; the validated fiche is kept. */
-export const writeFailed = (chains, id, reason) => move(chains, id, ["sending"], (chain) => ({
-  state: "failed", error: reason, writeAttempt: (chain.writeAttempt ?? 0) + 1,
+/**
+ * The write into the artefact failed with `reason`; the validated fiche is kept. Only a write the
+ * session said it did not make (`refused`) takes a new idempotency key: any other failure may have
+ * landed, so Réessayer sends the same key again.
+ */
+export const writeFailed = (chains, id, reason, { refused = false } = {}) => move(chains, id, ["sending"], (chain) => ({
+  state: "failed", error: reason, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
 }));
 
 /**
- * db_write's idempotencyKey for the chain's write: the same until a write reports a failure, so a
- * write cut by a restart and sent again lands once.
+ * db_write's idempotencyKey for the chain's write: the same until a write is refused, so a write
+ * cut by a restart or a timeout and sent again lands once.
  */
 export const writeKey = (chain) => `cockpit-write-${chain.id}-${chain.writeAttempt ?? 0}`;
 
@@ -136,14 +140,15 @@ export function afterRestart(chains, liveTerminals) {
 export const chainsSignal = (chains) => chains.map((chain) => ({ id: chain.id, state: chain.state, meeting: chain.meeting?.title ?? "", startedAt: chain.startedAt }));
 
 const SHOW_COCKPIT = { name: "layout.show", args: { id: "cockpit" } };
-const reviewAction = (chain) => ({ name: "benni-cockpit.review", args: { chainId: chain.id } });
+// A mod command takes no argument: the recorder names the chain to review in shared() first.
+const REVIEW = { name: "benni-cockpit.review" };
 
 const NOTICES = {
-  ready: (chain) => ({ title: "Fiche prête à relire", body: `${chain.meeting.title} · ${parisClock(chain.meeting.start)}`, level: "info", action: reviewAction(chain) }),
+  ready: (chain) => ({ title: "Fiche prête à relire", body: `${chain.meeting.title} · ${parisClock(chain.meeting.start)}`, level: "info", action: REVIEW }),
   sent: (chain) => ({ title: "Fiche envoyée dans l'artefact", body: `${chain.meeting.title} · transcript supprimé`, level: "success" }),
-  "write-failed": (chain) => ({ title: "Fiche non envoyée", body: `${chain.error} · clique pour réessayer`, level: "error", action: reviewAction(chain) }),
-  "transcription-failed": (chain) => ({ title: "Transcription impossible", body: chain.error, level: "error", action: reviewAction(chain) }),
-  "draft-failed": (chain) => ({ title: "Rédaction impossible", body: chain.error, level: "error", action: reviewAction(chain) }),
+  "write-failed": (chain) => ({ title: "Fiche non envoyée", body: `${chain.error} · clique pour réessayer`, level: "error", action: REVIEW }),
+  "transcription-failed": (chain) => ({ title: "Transcription impossible", body: chain.error, level: "error", action: REVIEW }),
+  "draft-failed": (chain) => ({ title: "Rédaction impossible", body: chain.error, level: "error", action: REVIEW }),
   "capture-failed": (chain) => ({ title: "Enregistrement impossible", body: chain.error, level: "error", action: SHOW_COCKPIT }),
 };
 

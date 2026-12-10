@@ -74,7 +74,7 @@ test("the write prompt reads reunions/<id> first, updates notes with ifVersion w
 test("the write answer says whether the document was created and had notes; a refusal or a garbled answer is a French reason", () => {
   assert.deepEqual(parseWriteResult('{"ok": true, "cree": false, "notesExistantes": true}'), { created: false, notesExisted: true });
   assert.deepEqual(parseWriteResult('Fait.\n{"ok": true, "cree": true, "notesExistantes": false}'), { created: true, notesExisted: false });
-  assert.throws(() => parseWriteResult('{"ok": false, "raison": "version changée"}'), { message: "version changée" });
-  assert.throws(() => parseWriteResult('{"ok": false}'), { message: "l'écriture n'a pas abouti" });
-  assert.throws(() => parseWriteResult("Je n'ai pas l'outil db_write."), { message: "réponse illisible : Je n'ai pas l'outil db_write." });
+  assert.throws(() => parseWriteResult('{"ok": false, "raison": "version changée"}'), { message: "version changée", refused: true });
+  assert.throws(() => parseWriteResult('{"ok": false}'), { message: "l'écriture n'a pas abouti", refused: true });
+  assert.throws(() => parseWriteResult("Je n'ai pas l'outil db_write."), (error) => error.message === "réponse illisible : Je n'ai pas l'outil db_write." && !error.refused);
 });

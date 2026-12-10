@@ -121,13 +121,19 @@ test("the write's idempotency key survives a restart during the write, and chang
   assert.match(key, /^[A-Za-z0-9_-]{16,128}$/);
   const afterCrash = retry(afterRestart(sending, new Set()), "c1", T0);
   assert.equal(writeKey(afterCrash[0]), key);
-  const afterRefusal = retry(writeFailed(sending, "c1", "version changée"), "c1", T0);
+  const afterRefusal = retry(writeFailed(sending, "c1", "version changée", { refused: true }), "c1", T0);
   assert.notEqual(writeKey(afterRefusal[0]), key);
 });
 
-test("each step Johan must see gives one toast, in French, and those he can act on open the review", () => {
+test("a write that failed without a refusal (no answer, a timeout) keeps its key, since it may have landed", () => {
+  const sending = validate(readyChain(), "c1");
+  const afterTimeout = retry(writeFailed(sending, "c1", "claude -p a échoué (code 124)"), "c1", T0);
+  assert.equal(writeKey(afterTimeout[0]), writeKey(sending[0]));
+});
+
+test("each step Johan must see gives one toast, in French, and those he can act on run the review command, which takes no argument", () => {
   const chain = readyChain()[0];
-  const review = { name: "benni-cockpit.review", args: { chainId: "c1" } };
+  const review = { name: "benni-cockpit.review" };
   assert.deepEqual(chainNotice("ready", chain), { title: "Fiche prête à relire", body: "Point hebdo · 14:00", level: "info", action: review });
   assert.deepEqual(chainNotice("sent", chain), { title: "Fiche envoyée dans l'artefact", body: "Point hebdo · transcript supprimé", level: "success" });
   assert.deepEqual(chainNotice("write-failed", { ...chain, error: "version changée" }), {

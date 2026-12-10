@@ -111,7 +111,10 @@ export function writePrompt({ slug, meeting, now, key }) {
 
 const firstLineOf = (text) => String(text ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
 
-/** { created, notesExisted } from the write step's answer; throws its French reason. */
+/**
+ * { created, notesExisted } from the write step's answer; throws its French reason, with `refused`
+ * set when the session said it wrote nothing (ok false), unset when its answer cannot be read.
+ */
 export function parseWriteResult(answer) {
   const text = String(answer ?? "");
   let result = null;
@@ -119,6 +122,10 @@ export function parseWriteResult(answer) {
     result = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
   } catch {}
   if (!result || typeof result !== "object") throw new Error(`réponse illisible : ${firstLineOf(text)}`);
-  if (result.ok !== true) throw new Error(typeof result.raison === "string" && result.raison.trim() ? result.raison.trim() : "l'écriture n'a pas abouti");
+  if (result.ok !== true) {
+    const refusal = new Error(typeof result.raison === "string" && result.raison.trim() ? result.raison.trim() : "l'écriture n'a pas abouti");
+    refusal.refused = true;
+    throw refusal;
+  }
   return { created: result.cree === true, notesExisted: result.notesExistantes === true };
 }

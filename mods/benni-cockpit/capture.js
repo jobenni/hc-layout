@@ -71,10 +71,13 @@ export const captureRunArgs = (config, device, folder, id) => [
   config.ffmpeg, "-hide_banner", "-f", "avfoundation", "-i", `:${device}`, "-ar", "16000", "-ac", "1", `${folder}/audio.wav`,
 ];
 
-/** hc's arguments for the French transcription of chain `id`, written to <folder>/transcript.txt. */
+/**
+ * hc's arguments for the French transcription of chain `id`, written to <folder>/transcript.txt.
+ * whisper-cli also prints the text it hears: that goes to /dev/null, never into the terminal.
+ */
 export const transcribeRunArgs = (config, folder, id) => [
   ...BACKGROUND_RUN, "--label", `cockpit.transcription=${id}`, "--cwd", folder, "--",
-  config.whisper, "-m", config.model, "-l", "fr", "-f", `${folder}/audio.wav`, "-otxt", "-of", `${folder}/transcript`,
+  "sh", "-c", 'exec "$@" > /dev/null', "sh", config.whisper, "-m", config.model, "-l", "fr", "-f", `${folder}/audio.wav`, "-otxt", "-of", `${folder}/transcript`,
 ];
 
 const firstJsonLine = (stdout) => {

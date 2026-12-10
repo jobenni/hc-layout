@@ -44,10 +44,10 @@ test("the capture runs ffmpeg in its own hc terminal, labelled with the chain, w
   ]);
 });
 
-test("the transcription runs whisper-cli in French on the chain's audio, writing transcript.txt beside it", () => {
+test("the transcription runs whisper-cli in French on the chain's audio, writing transcript.txt beside it, its printed text discarded", () => {
   assert.deepEqual(transcribeRunArgs({ whisper: "/bin/whisper-cli", model: "/m.bin" }, "/r/c1", "c1"), [
     "run", "--bg", "--json", "--no-parent", "--no-notify", "--label", "cockpit.transcription=c1", "--cwd", "/r/c1", "--",
-    "/bin/whisper-cli", "-m", "/m.bin", "-l", "fr", "-f", "/r/c1/audio.wav", "-otxt", "-of", "/r/c1/transcript",
+    "sh", "-c", 'exec "$@" > /dev/null', "sh", "/bin/whisper-cli", "-m", "/m.bin", "-l", "fr", "-f", "/r/c1/audio.wav", "-otxt", "-of", "/r/c1/transcript",
   ]);
 });
 

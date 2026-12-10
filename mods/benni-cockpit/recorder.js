@@ -23,12 +23,18 @@ import { randomUuid } from "./launch-plan.js";
 
 export const RECORDING_KEY = "benni.cockpit.recording";
 export const AGENDA_KEY = "benni.cockpit.agenda";
+/** The chain the review window shows: written before a toast whose click runs benni-cockpit.review. */
+export const REVIEW_KEY = "benni.cockpit.review";
 
 const CLAUDE_TIMEOUT_MS = 600000;
 const QUICK_TIMEOUT_MS = 15000;
 // A capture that ends this soon after it started did not start: no chain is kept.
 const START_FAILURE_MS = 10000;
 const STOP_WATCH_S = "10";
+// After ctrl+c, then after q, ffmpeg gets this many seconds to close its WAV before the next step.
+const STOP_GRACE_S = 5;
+// hc get failing this many times in a row: the terminal is gone.
+const UNREADABLE_LOOKS = 3;
 const OUTCOME_KEPT_MS = 3600000;
 const HC_READ_LINES = "200";
 
@@ -63,6 +69,15 @@ async function terminalOutput(address) {
 
 const forgetTerminal = (address) => (address ? hc(["rm", address]).catch(() => null) : null);
 
+/** Whether the terminal still runs after up to `seconds` one-second looks. */
+async function stillLiveAfter(address, seconds) {
+  for (let look = 0; look < seconds; look++) {
+    if (!(await terminalOutcome(address))?.live) return false;
+    await exec("sleep", ["1"]).catch(() => null);
+  }
+  return Boolean((await terminalOutcome(address))?.live);
+}
+
 export class Recorder {
   /** onChange(): the chains changed (the worker then publishes its signal). */
   constructor({ onChange = () => {} } = {}) {
@@ -75,6 +90,7 @@ export class Recorder {
     this.stopping = new Set(); // chain ids whose capture is being stopped or abandoned
     this.drafting = new Set(); // chain ids whose draft runs in this worker
     this.startingTranscription = false;
+    this.unreadableLooks = new Map(); // chain id -> hc get failures in a row
     this.writing = new Set();
     this.watching = false;
     this.readingAgenda = false;
@@ -127,7 +143,9 @@ export class Recorder {
     this.started = true;
     const live = new Set();
     for (const chain of this.chains) {
-      if (chain.terminal && (await terminalOutcome(chain.terminal))?.live) live.add(chain.terminal);
+      if (!chain.terminal) continue;
+      if ((await terminalOutcome(chain.terminal))?.live) live.add(chain.terminal);
+      else await forgetTerminal(chain.terminal);
     }
     this.chains = afterRestart(this.chains, live);
     try {
@@ -237,8 +255,10 @@ export class Recorder {
 
   async endCapture(address) {
     await hc(["interrupt", address, "--timeout", STOP_WATCH_S, "--json"]).catch(() => null);
-    if ((await terminalOutcome(address))?.live) await hc(["keys", address, "q"]).catch(() => null);
-    if ((await terminalOutcome(address))?.live) await hc(["kill", address]).catch(() => null);
+    if (await stillLiveAfter(address, STOP_GRACE_S)) {
+      await hc(["keys", address, "q"]).catch(() => null);
+      if (await stillLiveAfter(address, STOP_GRACE_S)) await hc(["kill", address]).catch(() => null);
+    }
     await forgetTerminal(address);
   }
 
@@ -326,18 +346,33 @@ export class Recorder {
     try {
       for (const chain of this.chains) {
         if (!chain.terminal || this.stopping.has(chain.id)) continue;
-        if (chain.state === "recording") await this.watchCapture(chain);
-        else if (chain.state === "transcribing") await this.watchTranscription(chain);
+        const outcome = await this.lookAt(chain);
+        if (!outcome) continue;
+        if (chain.state === "recording") await this.watchCapture(chain, outcome);
+        else if (chain.state === "transcribing") await this.watchTranscription(chain, outcome);
       }
     } finally {
       this.watching = false;
     }
   }
 
-  async watchCapture(chain) {
+  /** The chain's terminal as hc sees it; after UNREADABLE_LOOKS failed looks it counts as gone. */
+  async lookAt(chain) {
     const outcome = await terminalOutcome(chain.terminal);
-    if (outcome?.live !== false || this.stopping.has(chain.id) || this.chain(chain.id)?.state !== "recording") return;
-    const reason = failureLineOf(await terminalOutput(chain.terminal)) || `ffmpeg s'est arrêté (code ${outcome.exitCode})`;
+    if (outcome) {
+      this.unreadableLooks.delete(chain.id);
+      return outcome;
+    }
+    const looks = (this.unreadableLooks.get(chain.id) ?? 0) + 1;
+    this.unreadableLooks.set(chain.id, looks);
+    if (looks < UNREADABLE_LOOKS) return null;
+    this.unreadableLooks.delete(chain.id);
+    return { live: false, exitCode: null, reason: "gone" };
+  }
+
+  async watchCapture(chain, outcome) {
+    if (outcome.live || this.stopping.has(chain.id) || this.chain(chain.id)?.state !== "recording") return;
+    const reason = failureLineOf(await terminalOutput(chain.terminal)) || (outcome.exitCode === null ? "le terminal de l'enregistrement a disparu" : `ffmpeg s'est arrêté (code ${outcome.exitCode})`);
     await forgetTerminal(chain.terminal);
     if (Date.now() - chain.startedAt < START_FAILURE_MS) {
       this.change((chains) => abandon(chains, chain.id));
@@ -348,9 +383,8 @@ export class Recorder {
     this.change((chains) => recordingEnded(chains, chain.id, reason, Date.now()));
   }
 
-  async watchTranscription(chain) {
-    const outcome = await terminalOutcome(chain.terminal);
-    if (outcome?.live !== false || this.chain(chain.id)?.state !== "transcribing") return;
+  async watchTranscription(chain, outcome) {
+    if (outcome.live || this.chain(chain.id)?.state !== "transcribing") return;
     const root = recordingsRoot();
     const transcript = outcome.exitCode === 0 ? await readTextFile(chainFile(root, chain.id, CHAIN_FILES.transcript)).catch(() => null) : null;
     if (transcript?.trim()) {
@@ -365,7 +399,10 @@ export class Recorder {
       this.pump();
       return;
     }
-    const reason = outcome.exitCode === 0 ? "transcript vide" : failureLineOf(await terminalOutput(chain.terminal)) || `whisper-cli a échoué (code ${outcome.exitCode})`;
+    // The exit code only: whisper's output could hold words heard in the meeting.
+    const reason = outcome.exitCode === 0 ? "transcript vide"
+      : outcome.exitCode === null ? "le terminal de la transcription a disparu"
+      : `whisper-cli a échoué (code ${outcome.exitCode})`;
     await forgetTerminal(chain.terminal);
     this.change((chains) => transcriptionFailed(chains, chain.id, reason));
     this.toast("transcription-failed", chain.id);
@@ -420,7 +457,7 @@ export class Recorder {
       await deleteChainFiles(shellFiles, root, chainId).catch((error) => console.log(`benni-cockpit: fichiers de l'enregistrement : ${messageOf(error)}`));
       notify(chainNotice("sent", ended.chain));
     } catch (error) {
-      if (this.change((chains) => writeFailed(chains, chainId, messageOf(error)))) this.toast("write-failed", chainId);
+      if (this.change((chains) => writeFailed(chains, chainId, messageOf(error), { refused: Boolean(error?.refused) }))) this.toast("write-failed", chainId);
     } finally {
       this.writing.delete(chainId);
     }
@@ -428,6 +465,9 @@ export class Recorder {
 
   toast(kind, chainId) {
     const chain = this.chain(chainId);
-    if (chain) notify(chainNotice(kind, chain));
+    if (!chain) return;
+    const notice = chainNotice(kind, chain);
+    if (notice.action?.name === "benni-cockpit.review") setShared(REVIEW_KEY, chainId);
+    notify(notice);
   }
 }
