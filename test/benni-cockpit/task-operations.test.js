@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addRequest, pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, checkoutOf, closeTarget, resumeMode, cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, stepText, launchFailedNotice, resumeAllNotice, cleanedNotice } from "../../mods/benni-cockpit/task-operations.js";
+import { addRequest, pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, checkoutOf, closeTarget, resumeMode, cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, stepText, launchFailedNotice, resumeAllNotice, cleanedNotice, taskSharingFolder } from "../../mods/benni-cockpit/task-operations.js";
 
 const NOW = Date.parse("2026-12-10T14:00:00Z");
 
@@ -161,4 +161,11 @@ test("Nettoyer's toast says whether the branch went too, or why it stayed", () =
   assert.deepEqual(cleanedNotice(11, { branch: "test", branchError: "error: branch 'test' is checked out" }),
     { title: "Tâche 11 nettoyée", body: "Worktree supprimé · la branche test reste : error: branch 'test' is checked out", level: "warning" });
   assert.equal(stepText("branch", "running", { branch: "test" }), "Suppression de la branche test…");
+});
+
+test("finishing a task leaves alone a worktree another task works in", () => {
+  const tasks = [{ id: 1, folder: "/w/1" }, { id: 2, folder: "/w/1" }, { id: 3, folder: "/w/3" }, { id: 4, folder: "" }, { id: 5, folder: "" }];
+  assert.equal(taskSharingFolder(tasks, tasks[0]).id, 2);
+  assert.equal(taskSharingFolder(tasks, tasks[2]), null);
+  assert.equal(taskSharingFolder(tasks, tasks[3]), null);
 });

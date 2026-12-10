@@ -5,7 +5,7 @@
 import { agents, spaces, terminals, machines, shared, setShared, notify, run, exec, readTextFile, appHome } from "herdr";
 import { machineOfKey, machineHome } from "./machine-files.js";
 import { bareTerminal } from "./cockpit-model.js";
-import { tasksCache, changeTasks } from "./tasks-store.js";
+import { tasksCache, changeTasks, finishTask } from "./tasks-store.js";
 import { createTask, transition, canApply, changeOneTask } from "./tasks.js";
 import { topOfGroup } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, taskKey } from "./task-links.js";
@@ -15,13 +15,13 @@ import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, ra
 import {
   pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, stepText, closeTarget, resumeMode,
   cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, launchFailedNotice, resumeAllNotice, cleanedNotice,
+  taskSharingFolder,
 } from "./task-operations.js";
 import { parsePorcelain, splitIgnored } from "./porcelain.js";
 import {
   resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelainWithIgnored, strayCommits, removeWorktree, folderExists,
   branchExists, branchOnlyCommits, defaultBranch, deleteBranch,
 } from "./git-ops.js";
-import { LEFTOVERS_KEY, folderInUse } from "./leftover-worktrees.js";
 
 export const REQUESTS_KEY = "benni.cockpit.requests";
 export const LAUNCHES_KEY = "benni.cockpit.launches";
@@ -159,7 +159,7 @@ export class Launcher {
       const changed = changeOneTask(file, taskId, change);
       written = changed.task;
       return changed.file;
-    }, nowIso());
+    });
     if (!written) throw new Error(`la tâche ${taskId} est introuvable.`);
     return written;
   }
@@ -201,7 +201,7 @@ export class Launcher {
    * request: { id, machine (key), projectsMachine (key, "" by default), projectId, brief, title?,
    * branch?, worktree?, skill?, model?, effort?, taskId?, issueUrl?, focus? }; worktree: the dialog's choice, else the project's; projectId "" with repoPath: an issue's repo that no
    * project declares, launched with every project default. The task first (À faire), then the worktree, then the
-   * task En cours with its new session, then the space and its agent.
+   * task in progress with its new session, then the space and its agent.
    */
   async launch(request) {
     const machineKey = request.machine ?? "";
@@ -233,7 +233,7 @@ export class Launcher {
           const created = createTask(file, { title, brief, status: "todo", project: project.id, machine: machineKey, now: nowIso(), order: topOfGroup(tasksCache(), machineKey, file, "todo") });
           task = created.task;
           return created.file;
-        }, nowIso());
+        });
         entry = this.publish({ ...this.step(entry, "task", "done", { taskId: task.id }), taskId: task.id, title: task.title });
       }
       const candidateKey = taskKey(machineKey, task.id);
@@ -461,20 +461,23 @@ export class Launcher {
   /**
    * request: { id, machine, taskId, force?, deleteBranch? }. Checks the task's checkout; checkOnly
    * stops there with result { outcome: "remove" | "dirty" | "in-place" | "gone", worktree, branch,
-   * files, fileCount, deletableBranch, branchOnlyCommits }. Else, when it may: closes the agent,
-   * removes the worktree, deletes the branch when asked, and closes the task (a done task stays so).
+   * files, fileCount, deletableBranch, branchOnlyCommits }, or « shared » with `sharedWith`, the
+   * id of another task working in that folder. Else, when it may: closes the agent, removes the
+   * worktree, deletes the branch when asked, and the task leaves the list.
    */
   clean(request, { checkOnly }) {
     const steps = checkOnly ? ["check"] : ["check", "close", "remove", ...(request.deleteBranch ? ["branch"] : [])];
     return this.onTask(request, checkOnly ? "clean-check" : "clean", steps, async (entry, task, machineKey) => {
       const machine = machineOfKey(machineKey);
-      const alreadyClosed = task.status === "closed";
-      if (!alreadyClosed) refuseUnless(task, "close");
-      if (alreadyClosed && folderInUse(tasksCache()[machineKey]?.tasks, task.folder)) throw new Error("une autre tâche travaille dans ce worktree.");
+      refuseUnless(task, "finish");
       entry = this.step(entry, "check", "running", {});
       if (!task.folder || !(await folderExists(task.folder, machine))) {
         this.done(this.step(entry, "check", "done", {}), { outcome: "gone", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
-        if (alreadyClosed) this.forgetLeftover(machineKey, task);
+        return true;
+      }
+      const sharer = taskSharingFolder(tasksCache()[machineKey]?.tasks, task);
+      if (sharer) {
+        this.done(this.step(entry, "check", "done", {}), { outcome: "shared", sharedWith: sharer.id, worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
         return true;
       }
       const project = await this.projectOf(machineOfKey(request.projectsMachine ?? ""), task, { strict: false });
@@ -507,8 +510,7 @@ export class Launcher {
       entry = this.step(entry, "remove", "done", {});
       let branchOutcome = {};
       if (request.deleteBranch && result.deletableBranch) ({ entry, branchOutcome } = await this.deleteTaskBranch(entry, found.main, branch, machine));
-      if (alreadyClosed) this.forgetLeftover(machineKey, task);
-      else await this.writeTask(machineKey, task.id, (current) => transition(current, "close", nowIso()));
+      await finishTask(machineOfKey(machineKey), task.id);
       this.done(entry, { ...result, outcome: "removed" });
       notify(cleanedNotice(task.id, { branch, ...branchOutcome }));
       return true;
@@ -528,7 +530,7 @@ export class Launcher {
 
   /**
    * Deletes the task's branch once its worktree is gone, never throwing: { entry, branchOutcome }
-   * with { deletedBranch } or { branchError }, the task being closed either way.
+   * with { deletedBranch } or { branchError }, the task leaving the list either way.
    */
   async deleteTaskBranch(entry, mainPath, branch, machine) {
     entry = this.step(entry, "branch", "running", { branch });
@@ -538,13 +540,5 @@ export class Launcher {
     } catch (error) {
       return { entry: this.step(entry, "branch", "failed", { branch }, messageOf(error)), branchOutcome: { branchError: messageOf(error) } };
     }
-  }
-
-  /** A done task's worktree is gone: its row stops offering Nettoyer before the next look. */
-  forgetLeftover(machineKey, task) {
-    const leftovers = { ...(shared(LEFTOVERS_KEY) ?? {}) };
-    if (!leftovers[taskKey(machineKey, task.id)]) return;
-    delete leftovers[taskKey(machineKey, task.id)];
-    setShared(LEFTOVERS_KEY, leftovers);
   }
 }

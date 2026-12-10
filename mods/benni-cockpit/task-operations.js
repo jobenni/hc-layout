@@ -104,6 +104,10 @@ export function resumeMode(task, folderExists) {
   return { mode: task.sessionId ? "resume" : "relaunch" };
 }
 
+/** Another task working in `task`'s folder (a launch can take back an existing worktree), or null. */
+export const taskSharingFolder = (tasks, task) =>
+  (tasks ?? []).find((other) => other.id !== task.id && Boolean(task.folder) && other.folder === task.folder) ?? null;
+
 /**
  * What Nettoyer does with a task's checkout: "in-place" (the main checkout: nothing to remove),
  * "dirty" (uncommitted files, or `strayCommits` on no branch that the removal would lose, and no
@@ -117,7 +121,7 @@ export function cleanOutcome({ linked, files, strayCommits = 0, force }) {
 }
 
 /**
- * The tasks Tout reprendre brings back, as [{ machine (key), id }] in En cours' order: running, with
+ * The tasks Tout reprendre brings back, as [{ machine (key), id }] in their order: running, with
  * no live agent (`linkedKeys`, taskKeys), no operation under way (`busyKeys`), on a ready machine.
  */
 export function tasksToResume(tasksByMachine, { linkedKeys, busyKeys, readyMachines }) {

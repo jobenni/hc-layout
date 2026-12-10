@@ -122,7 +122,7 @@ export function launchRequest({ id, project, machine, brief, preview, skill = ""
   };
 }
 
-// Past these steps the task is En cours: launching it again is refused, Reprendre takes over.
+// Past these steps the task is in progress: launching it again is refused, Reprendre takes over.
 const RUNNING_STEPS = new Set(["space", "agent"]);
 
 /**

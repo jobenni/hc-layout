@@ -22,7 +22,6 @@ import { Launcher, machineIsReady } from "./launcher.js";
 import { syncProjects } from "./projects-store.js";
 import { openLaunchDialog } from "./launch-open.js";
 import { readDiskSpace, DISK_READ_EVERY_MS } from "./disk.js";
-import { LEFTOVERS_KEY, LEFTOVERS_LOOK_AGAIN_MS, LINKED_WORKTREES_SCRIPT, leftoverCandidates, leftoverKeys, withMachineLeftovers } from "./leftover-worktrees.js";
 import { Recorder, REVIEW_KEY } from "./recorder.js";
 import { chainToReview } from "./recording-view.js";
 import { openRecordPicker, openFicheWindow } from "./recording-open.js";
@@ -114,7 +113,6 @@ export class CockpitWorker {
     this.disks = disks && typeof disks === "object" ? { ...disks } : {}; // machineKey -> { totalBytes, freeBytes, at, error }
     this.disksReading = new Set();
     this.readyMachines = new Set(); // machine keys seen ready at the last look
-    this.leftoverLooks = new Map(); // machineKey -> { folders (joined), at } of the last look for leftover worktrees
 
     this.syncToolsOn(null, cx);
     this.checkHook(cx);
@@ -426,34 +424,8 @@ export class CockpitWorker {
       if (machineIsReady(machine)) {
         this.importInbox(machine, cx);
         this.lookAtDelegations(machine, cx);
-        this.lookForLeftoverWorktrees(machine, cx);
       }
     }
-  }
-
-  /**
-   * Which done tasks of `machine` still have their worktree on disk, published in LEFTOVERS_KEY:
-   * looked at when their folders change, else every LEFTOVERS_LOOK_AGAIN_MS. A failed look keeps the last answer.
-   */
-  lookForLeftoverWorktrees(machine, cx) {
-    const key = machineKey(machine);
-    const tasks = tasksCache()[key]?.tasks ?? [];
-    const folders = leftoverCandidates(tasks);
-    const signature = folders.join("\n");
-    const last = this.leftoverLooks.get(key);
-    if (last && last.folders === signature && Date.now() - last.at < LEFTOVERS_LOOK_AGAIN_MS) return;
-    this.leftoverLooks.set(key, { folders: signature, at: Date.now() });
-    cx.spawn(async () => {
-      let stdout = "";
-      if (folders.length > 0) {
-        const result = await exec("sh", ["-c", LINKED_WORKTREES_SCRIPT, "sh", ...folders], { on: machine }).catch(() => null);
-        if (!result || result.code !== 0) return;
-        stdout = result.stdout;
-      }
-      // Nettoyer also writes this key (launcher.forgetLeftover): compare with it, not with setIfChanged's memory.
-      const leftovers = withMachineLeftovers(shared(LEFTOVERS_KEY), key, leftoverKeys(key, tasks, stdout));
-      if (JSON.stringify(leftovers) !== JSON.stringify(shared(LEFTOVERS_KEY) ?? {})) setShared(LEFTOVERS_KEY, leftovers);
-    });
   }
 
   lookAtDelegations(machine, cx) {
@@ -557,7 +529,7 @@ export class CockpitWorker {
     this.taskWrites.add(key);
     cx.spawn(async () => {
       try {
-        await changeTask(machineOfKey(machine), id, update, new Date().toISOString());
+        await changeTask(machineOfKey(machine), id, update);
       } catch (error) {
         console.log(`benni-cockpit: tâche ${id} sur ${machine || "cet ordinateur"} : ${error?.message ?? error}`);
       } finally {

@@ -1,6 +1,7 @@
-// The Cockpit's Tâches section (design §9): the one-line add, the five groups and their folds,
+// The Cockpit's Tâches section (design §9): the one-line add, the three groups and their folds,
 // task rows with their hover actions (↑ ↓ and the « … » menu), the unreadable, loading and empty
-// states. It draws every machine's tasks from shared("benni.machines.tasks") and writes through
+// states. A task in progress shows as its session in the Agents section, whose Pause, Terminer,
+// busy label, failure line and Nettoyer card this section draws too (sessionControls, sessionLines). It draws every machine's tasks from shared("benni.machines.tasks") and writes through
 // tasks-store.js; its fold, add status and open briefs live in the panel copy's localStorage.
 
 import { div, svg } from "gpui-kit";
@@ -8,20 +9,20 @@ import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { appHome, checking, shared, setShared, run } from "herdr";
 import { machineOfKey } from "./machine-files.js";
 import { readTitle } from "./contract.js";
-import { createTask, moveInGroup, transition, canApply } from "./tasks.js";
-import { changeTasks, changeTask, tasksCache } from "./tasks-store.js";
+import { createTask, moveInGroup, transition } from "./tasks.js";
+import { changeTasks, changeTask, finishTask, tasksCache } from "./tasks-store.js";
 import {
   taskGroups, DEFAULT_FOLDED, addedStatus, addHint, addPlaceholder, rightSlot, secondLine, menuActions, datesText,
-  unreadableNotice, openTaskCount, topOfGroup, writeFailureText, closesThroughClean,
+  unreadableNotice, openTaskCount, topOfGroup, writeFailureText, finishesThroughClean,
 } from "./tasks-view.js";
-import { markOf, BREAKPOINTS } from "./agent-rows.js";
-import { statusButtons, cleanCard, codeTint, orphansText, resumeAllLabel, LOCAL_BRANCH_TOOLTIP } from "./task-actions.js";
+import { BREAKPOINTS } from "./agent-rows.js";
+import { statusButtons, sessionButtons, cleanCard, codeTint, orphansText, resumeAllLabel, LOCAL_BRANCH_TOOLTIP } from "./task-actions.js";
 import { addRequest } from "./task-operations.js";
 import { randomUuid } from "./launch-plan.js";
 import { REQUESTS_KEY } from "./launcher.js";
 import { openLaunchDialog } from "./launch-open.js";
 import {
-  ICONS, sectionTitle, countPill, iconButton, stepButton, textButton, statusMark, statusColumn, notice, confirmCard, scrollBody, chip,
+  ICONS, sectionTitle, countPill, iconButton, stepButton, textButton, statusColumn, notice, confirmCard, scrollBody, chip,
   popupSurface, popupRow, skeletonBar,
 } from "./ui.js";
 
@@ -29,12 +30,11 @@ const SKELETON_AFTER_MS = 300;
 const HIGHLIGHT_MS = 1500;
 const MENU_REOPEN_GUARD_MS = 300;
 const STATUS_BUTTON_GAP = 4;
-// A row's 10 px side padding, its highlight ring (a border, kept transparent) included, so titles line up with the agents'.
+// A row's side padding, so titles line up with the agents'.
 const ROW_PADDING_X = 10;
-const RING_WIDTH = 1;
 const TASK_INDENT = 24; // line 2 starts under the title: the 18 px id plus the 6 px gap
 const BRIEF_BOX = 85;
-const STATUS_OF_ACTION = { toIdea: "idea", toTodo: "todo", close: "closed" };
+const STATUS_OF_ACTION = { toIdea: "idea", toTodo: "todo" };
 const PAUSE_CONFIRM_MS = 4000;
 // The restart notice shows when Herdr starts with running tasks left without agent: within this time.
 const RESTART_NOTICE_WINDOW_MS = 180000;
@@ -51,13 +51,18 @@ function storedFolds() {
 }
 
 const nowIso = () => new Date().toISOString();
+
+function nothingToRemove(card) {
+  if (card.phase === "gone") return "Rien à supprimer : le worktree n'existe plus.";
+  if (card.phase === "shared") return `Rien à supprimer : la tâche ${card.sharedWith} travaille aussi dans ce worktree.`;
+  return "Rien à supprimer : ce projet travaille sur place.";
+}
 const tasksPathOn = (machine) => (machine ? "~/.config/herdr-app/benni/tasks.json" : `${appHome()}/benni/tasks.json`);
 
 export class TasksSection {
   init(cx) {
     this.startedAt = Date.now();
     this.folded = storedFolds();
-    this.allClosed = false;
     this.addStatus = localStorage.getItem("add.status") === "idea" ? "idea" : "todo";
     this.addText = "";
     this.addFocused = false;
@@ -75,7 +80,6 @@ export class TasksSection {
     this.menu = null; // key of the task whose « … » menu is open
     this.menuClosedAt = { key: null, at: 0 };
     this.errors = new Map(); // key -> the line under that row
-    this.highlighted = null;
     this.view = null; // the last render's inputs, for the add line's submit
     this.armedPause = null; // key of the task whose « Confirmer la pause » is armed
     this.cards = new Map(); // key -> { checkId, cleanId } of an open Nettoyer card
@@ -83,16 +87,6 @@ export class TasksSection {
     this.checkHovered = new Set(); // under `herdr-app check`: rows drawn as hovered
     this.addInput.on("submit", (event, cx) => this.addTask(Boolean(event?.shift), cx));
     if (!checking()) cx.timer.after(SKELETON_AFTER_MS, (cx) => cx.notify());
-  }
-
-  /** Gives `key`'s row the keyboard ring for a moment (a click on « Tâche 12 » in an agent's detail). */
-  highlight(key, cx) {
-    this.highlighted = key;
-    this.open.delete(key);
-    cx.notify();
-    cx.timer.after(HIGHLIGHT_MS, (cx) => {
-      if (this.highlighted === key) { this.highlighted = null; cx.notify(); }
-    });
   }
 
   failed(key, error, cx) {
@@ -125,7 +119,7 @@ export class TasksSection {
     cx.spawn(async (cx) => {
       const now = nowIso();
       try {
-        await changeTasks(machine, (file) => createTask(file, { title, status, machine: key, now, order: topOfGroup(tasksCache(), key, file, status) }).file, now);
+        await changeTasks(machine, (file) => createTask(file, { title, status, machine: key, now, order: topOfGroup(tasksCache(), key, file, status) }).file);
       } catch (error) {
         this.addError = writeFailureText(error?.message ?? String(error), "Tâche non créée");
         cx.notify();
@@ -136,7 +130,7 @@ export class TasksSection {
   move(row, direction, groupRows, cx) {
     const moved = moveInGroup(groupRows, row.key, direction);
     if (!moved) return;
-    this.run(row.key, () => changeTask(machineOfKey(row.machine), row.task.id, (task) => ({ ...task, order: moved.order }), nowIso()), cx);
+    this.run(row.key, () => changeTask(machineOfKey(row.machine), row.task.id, (task) => ({ ...task, order: moved.order })), cx);
   }
 
   /** Leaves a request for the worker (shared "benni.cockpit.requests") and wakes it; returns its id. */
@@ -211,8 +205,13 @@ export class TasksSection {
     cx.notify();
     if (action === "copyWorktree") return cx.write_to_clipboard(row.task.folder);
     if (action === "copyTasksPath") return cx.write_to_clipboard(tasksPathOn(machineOfKey(row.machine)));
-    if (action === "close" && closesThroughClean(row.task)) return this.checkClean(row, cx);
+    if (action === "finish") return finishesThroughClean(row.task) ? this.checkClean(row, cx) : this.finish(row, cx);
     this.changeStatus(row, action, cx);
+  }
+
+  finish(row, cx) {
+    this.closeCard(row, cx);
+    this.run(row.key, () => finishTask(machineOfKey(row.machine), row.task.id), cx);
   }
 
   // A move between groups, written to the task's tasks.json (no worktree checked: see applyMenu).
@@ -223,7 +222,7 @@ export class TasksSection {
       return changeTasks(machineOfKey(row.machine), (file) => {
         const topOrder = topOfGroup(tasksCache(), row.machine, file, status);
         return { ...file, tasks: file.tasks.map((task) => (task.id === row.task.id ? transition(task, action, now, { topOrder }) : task)) };
-      }, now);
+      });
     }, cx);
   }
 
@@ -277,7 +276,7 @@ export class TasksSection {
       .child(statusColumn(svg(group.folded ? ICONS.chevronRight : ICONS.chevronDown).size(12).text_color(t.muted)))
       .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(group.label))
       .child(countPill(group.count, t))
-      .when(group.id === "running", (el) => el.children([this.resumeAllButton(view, t)].filter(Boolean)));
+      .when(group.id === "paused", (el) => el.children([this.resumeAllButton(view, t)].filter(Boolean)));
   }
 
   // « Tout reprendre (n) »: only for running tasks without agent for 30 s; « Reprise 2/3… » meanwhile.
@@ -307,34 +306,50 @@ export class TasksSection {
     return Popup.new(`task-menu-popup-${key}`, trigger).anchor("top_right").when(this.menu === key, (el) => el.content(list));
   }
 
-  // The row's status buttons (design §9.3), or the busy one while an operation runs on it.
-  statusControls(row, live, operation, t) {
+  // `buttons` as step buttons (design §9.3), or the busy one while an operation runs on the task.
+  buttonsFor(row, buttons, operation, t) {
     const tints = TINTS(t);
     if (operation?.busy) return [stepButton(`task-busy-${row.key}`, operation.busy, t.muted, () => {}, { busy: operation.busy })];
-    const leftover = Boolean(this.view?.leftovers?.[row.key]);
-    return statusButtons(row.task, { live: Boolean(live), agentWorking: live?.agent?.status === "working", leftover }).map((button) => {
+    return buttons.map((button) => {
       const armed = button.action === "pause" && this.armedPause === row.key;
       return stepButton(`task-${button.action}-${row.key}`, armed ? "Confirmer la pause" : button.label, armed ? t.ansi1 : tints[button.tint],
         (cx) => this.pressStatus(row, button, cx), { tooltip: button.tooltip });
     });
   }
 
-  rowActions(row, position, groupRows, live, operation, t) {
-    const statusControls = this.statusControls(row, live, operation, t);
+  statusControls(row, operation, t) {
+    return this.buttonsFor(row, statusButtons(row.task), operation, t);
+  }
+
+  /** Pause and Terminer for the session of task `row` (taskRows' shape), or its busy label. */
+  sessionControls(row, agent, operation, t) {
+    return this.buttonsFor(row, sessionButtons({ agentWorking: agent.status === "working" }), operation, t);
+  }
+
+  /** What shows under the session of task `row`: its write error, its last operation's failure, its Nettoyer card. */
+  sessionLines(row, view, t) {
+    const error = this.errors.get(row.key);
+    const operation = view.operations?.[row.key] ?? null;
+    return [
+      error && div().pl(TASK_INDENT).pb(4).text_size(11).text_color(t.ansi1).whitespace_normal().child(error),
+      operation?.error && this.failureLine(row, operation, t),
+      this.cards.has(row.key) && this.cleanCardView(row, view, t),
+    ].filter(Boolean);
+  }
+
+  rowActions(row, position, groupRows, operation, t) {
+    const statusControls = this.statusControls(row, operation, t);
     const actions = [];
     if (statusControls.length > 0) actions.push(h_flex().flex_none().gap(STATUS_BUTTON_GAP).items_center().children(statusControls), div().w(2).flex_none());
-    if (row.status !== "closed") {
-      actions.push(iconButton(`task-up-${row.key}`, ICONS.chevronUp, "Monter", t, (cx) => this.move(row, "up", groupRows, cx), { disabled: position.first }));
-      actions.push(iconButton(`task-down-${row.key}`, ICONS.chevronDown, "Descendre", t, (cx) => this.move(row, "down", groupRows, cx), { disabled: position.last }));
-    }
+    actions.push(iconButton(`task-up-${row.key}`, ICONS.chevronUp, "Monter", t, (cx) => this.move(row, "up", groupRows, cx), { disabled: position.first }));
+    actions.push(iconButton(`task-down-${row.key}`, ICONS.chevronDown, "Descendre", t, (cx) => this.move(row, "down", groupRows, cx), { disabled: position.last }));
     actions.push(this.menuButton(row, t));
     return h_flex().flex_none().gap(0).items_center().children(actions);
   }
 
-  restingEnd(row, live, view, t) {
-    const slot = rightSlot(row.task, live ? markOf(live.agent, live.entry) : null, { leftover: Boolean(view.leftovers?.[row.key]) });
+  restingEnd(row, view, t) {
+    const slot = rightSlot(row.task);
     if (!slot) return null;
-    if (slot.kind === "mark") return statusColumn(statusMark(slot.mark, t));
     if (slot.kind === "project" && view.width < BREAKPOINTS.elapsed) return null;
     return div().flex_none().text_size(11).text_color(t.dim).child(slot.text);
   }
@@ -350,20 +365,19 @@ export class TasksSection {
     const away = Boolean(row.machine) && view.offline.includes(row.machine);
     const invalid = view.cache[row.machine]?.state === "invalid";
     const inert = away || invalid;
-    const live = view.liveOf.get(key) ?? null;
     const operation = view.operations?.[key] ?? null;
     const showActions = !inert && (this.hovered === key || this.menu === key || this.armedPause === key || this.checkHovered.has(key));
     const busyAtRest = !inert && !showActions && Boolean(operation?.busy);
-    const quiet = row.status === "idea" || row.status === "closed";
+    const quiet = row.status === "idea";
     const line = secondLine(task, view.now);
     const tag = this.machineTag(row, view, t);
     const lineOne = h_flex().h(28).gap(6).items_center()
       .child(div().w(18).flex_none().flex().justify_end().text_size(10.5).text_color(t.dim).child(String(task.id)))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(quiet ? t.muted : t.foreground).child(task.title || "Sans titre"))
       .when(!showActions && !line && Boolean(tag), (el) => el.child(tag))
-      .children([showActions ? this.rowActions(row, position, groupRows, live, operation, t)
-        : busyAtRest ? h_flex().flex_none().children(this.statusControls(row, live, operation, t))
-        : this.restingEnd(row, live, view, t)].filter(Boolean));
+      .children([showActions ? this.rowActions(row, position, groupRows, operation, t)
+        : busyAtRest ? h_flex().flex_none().children(this.statusControls(row, operation, t))
+        : this.restingEnd(row, view, t)].filter(Boolean));
     const lineTwo = line && h_flex().h(18).pl(TASK_INDENT).gap(5).items_center().text_size(11).text_color(t.dim)
       .when(Boolean(line.project), (el) => el.child(div().flex_none().child(line.project)))
       .when(Boolean(line.project && line.branch), (el) => el.child(div().flex_none().child("·")))
@@ -373,7 +387,7 @@ export class TasksSection {
       .when(line.proposed, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("proposée par un agent")))
       .when(!line.branch, (el) => el.child(div().flex_1()))
       .children([tag].filter(Boolean));
-    const opened = this.open.has(key) && !live;
+    const opened = this.open.has(key);
     const brief = opened && v_flex().pl(TASK_INDENT).pb(6).gap(4)
       .when(Boolean(task.brief), (el) => el.child(div().id(`task-brief-${key}`).max_h(BRIEF_BOX).overflow_y_scroll().text_size(11.5).line_height("17px")
         .text_color(t.muted).whitespace_normal().child(task.brief)))
@@ -381,8 +395,7 @@ export class TasksSection {
     const error = this.errors.get(key);
     const failure = !inert && operation?.error ? operation : null;
     const card = !inert && this.cards.has(key) ? this.cleanCardView(row, view, t) : null;
-    const body = v_flex().id(`task-${row.machine}-${task.id}`).flex_none().px(ROW_PADDING_X - RING_WIDTH).rounded(7).border_1()
-      .border_color(this.highlighted === key ? t.accent + "80" : t.background + "00")
+    const body = v_flex().id(`task-${row.machine}-${task.id}`).flex_none().px(ROW_PADDING_X).rounded(7)
       .child(lineOne)
       .when(Boolean(lineTwo), (el) => el.child(lineTwo))
       .when(Boolean(brief), (el) => el.child(brief))
@@ -398,7 +411,6 @@ export class TasksSection {
         cx.notify();
       })
       .on_click((_e, cx) => {
-        if (live) return view.focusPane(live.agent.pane);
         if (this.open.has(key)) this.open.delete(key);
         else this.open.add(key);
         cx.notify();
@@ -454,11 +466,10 @@ export class TasksSection {
           .on_click((_e, cx) => { cx.stop_propagation(); this.openWorktree(row, card.worktree, cx); })
           .child("Ouvrir le worktree pour commiter"))
         .child(buttons(cancel, textButton(`task-clean-force-${row.key}`, "Supprimer quand même", "danger", t, (cx) => this.clean(row, { force: true }, cx))));
-    } else if (card.phase === "in-place" || card.phase === "gone") {
-      const why = card.phase === "gone" ? "Rien à supprimer : le worktree n'existe plus." : "Rien à supprimer : ce projet travaille sur place.";
+    } else if (card.phase === "in-place" || card.phase === "gone" || card.phase === "shared") {
       content = inner(id)
-        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(why))
-        .child(buttons(cancel, this.markDoneButton(row, t)));
+        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(nothingToRemove(card)))
+        .child(buttons(cancel, stepButton(`task-clean-finish-${row.key}`, "Terminer", t.muted, (cx) => this.finish(row, cx))));
     } else {
       content = inner(id)
         .child(div().text_size(11.5).text_color(t.ansi1).whitespace_normal().child(card.error))
@@ -466,12 +477,6 @@ export class TasksSection {
     }
     // The card takes its clicks: they never reach the row (which would open the brief or focus the agent).
     return div().id(`task-clean-frame-${row.key}`).pl(TASK_INDENT).pb(8).on_click((_e, cx) => cx.stop_propagation()).child(content);
-  }
-
-  // The Nettoyer card's « Marquer fait », for a task that is not done yet (null for a done one).
-  markDoneButton(row, t) {
-    if (!canApply(row.task, "close")) return null;
-    return stepButton(`task-clean-close-${row.key}`, "Marquer fait", t.muted, (cx) => { this.closeCard(row, cx); this.changeStatus(row, "close", cx); });
   }
 
   // « Nettoyer et supprimer la branche », red when the branch holds commits found nowhere else (null: no branch to delete).
@@ -505,12 +510,6 @@ export class TasksSection {
     group.rows.forEach((row, index) => {
       block.push(this.taskRow(row, { first: index === 0, last: index === group.rows.length - 1 }, group.rows, view, t));
     });
-    if (group.olderCount > 0) {
-      block.push(h_flex().id("tasks-older").h(24).flex_none().pl(10 + TASK_INDENT).items_center().rounded(7).text_size(11).text_color(t.muted)
-        .cursor_pointer().hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected))
-        .on_click((_e, cx) => { this.allClosed = true; cx.notify(); })
-        .child(`Voir les ${group.olderCount} plus anciennes`));
-    }
     return block;
   }
 
@@ -535,7 +534,7 @@ export class TasksSection {
       items.push(div().p(8).text_size(11.5).text_color(t.dim).whitespace_normal()
         .child("Aucune tâche. Note une idée ci-dessus, ou lance un agent avec « + Claude »."));
     } else {
-      for (const group of taskGroups(view.rows, { folded: this.folded, allClosed: this.allClosed })) items.push(...this.groupBlock(group, view, t));
+      for (const group of taskGroups(view.rows, { folded: this.folded, withSession: view.withSession })) items.push(...this.groupBlock(group, view, t));
     }
     return v_flex().p(6).gap(2).children(items);
   }
@@ -554,13 +553,14 @@ export class TasksSection {
 
   /**
    * The section: title, add line (with its hint while focused and its last error), then the list.
-   * view: { now, width, cache, rows, liveOf (task key -> { agent, entry }), offline (machine names),
-   * targetMachine, targetAway, focusPane(pane), forceSkeleton?, checkStates? }.
+   * view: { now, width, cache, rows, withSession (keys of the tasks their session stands for: groupOf),
+   * offline (machine names), targetMachine, targetAway, operations, launches, resumable, resumeAll,
+   * forceSkeleton?, checkStates? }.
    */
   render(view, t) {
     this.view = view;
     return v_flex().id("cockpit-tasks-section").flex_1().min_h(0)
-      .child(sectionTitle("Tâches", t, { count: openTaskCount(view.rows) }))
+      .child(sectionTitle("Tâches", t, { count: openTaskCount(view.rows, view.withSession) }))
       .child(this.addLine(view, t))
       .when(this.addFocused, (el) => el.child(div().h(18).flex_none().px(16).flex().items_center().text_size(10.5).text_color(t.dim).child(addHint(this.addStatus))))
       .when(Boolean(this.addError), (el) => el.child(div().px(16).pt(4).text_size(11).text_color(t.ansi1).whitespace_normal().child(this.addError)))

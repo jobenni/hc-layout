@@ -9,11 +9,10 @@
 
 import { shared, setShared, checking } from "herdr";
 import { machineKey, readMachineFiles, changeMachineJson } from "./machine-files.js";
-import { emptyTasks, migrateTasks, archiveSplit } from "./tasks.js";
+import { emptyTasks, migrateTasks, removeTask, isFinished } from "./tasks.js";
 
 export const TASKS_CACHE_KEY = "benni.machines.tasks";
 export const TASKS_FILE = "benni/tasks.json";
-export const TASKS_ARCHIVE_FILE = "benni/tasks-archive.json";
 
 /** Every machine's cache entry, as last published. */
 export function tasksCache() {
@@ -49,8 +48,11 @@ function parseTasksText(text) {
   }
 }
 
-/** Reads a machine's tasks.json and publishes it; a failure keeps the last tasks known. */
-export async function syncTasks(machine) {
+/**
+ * Reads a machine's tasks.json and publishes it; a failure keeps the last tasks known. Finished tasks
+ * an older Cockpit left there are written away, unless `purge` is false (a write that just failed).
+ */
+export async function syncTasks(machine, { purge = true } = {}) {
   if (checking()) return;
   let text;
   try {
@@ -64,43 +66,27 @@ export async function syncTasks(machine) {
     publish(machine, [], "ready");
     return;
   }
+  let file;
   try {
-    publish(machine, parseTasksText(text).tasks, "ready");
+    file = parseTasksText(text);
   } catch (error) {
     publish(machine, knownTasks(machine), "invalid", messageOf(error));
+    return;
   }
+  publish(machine, file.tasks, "ready");
+  if (purge && holdsFinishedTasks(text)) await changeTasks(machine, (current) => current).catch(() => null);
 }
 
-// Archive first, then drop from tasks.json what the archive now holds: a crash in between leaves a
-// task in both files, never in neither.
-async function archiveOldTasks(machine, written, now) {
-  const split = archiveSplit(written, now);
-  if (!split) return written;
-  await changeMachineJson(machine, TASKS_ARCHIVE_FILE, {
-    initial: () => emptyTasks(),
-    change: (data) => {
-      const archive = migrateTasks(data);
-      const archivedIds = new Set(archive.tasks.map((task) => task.id));
-      return { ...archive, tasks: [...archive.tasks, ...split.archived.filter((task) => !archivedIds.has(task.id))] };
-    },
-  });
-  const archived = new Set(split.archived.map((task) => task.id));
-  return changeMachineJson(machine, TASKS_FILE, {
-    initial: () => emptyTasks(),
-    change: (data) => {
-      const file = migrateTasks(data);
-      return { ...file, tasks: file.tasks.filter((task) => !archived.has(task.id)) };
-    },
-  });
-}
+// Finished tasks an older Cockpit left in the file: a write drops them (migrateTasks).
+const holdsFinishedTasks = (text) => JSON.parse(text).tasks.some(isFinished);
 
 /**
  * Applies `change(file)` (it returns the new file, { version, tasks }) to the cache at once, then to
  * the machine's file read fresh, and publishes what was written. A file that does not parse is
  * never written: this throws, as does a machine that can't be written (the cache is then read
- * again). `now`: ISO 8601, for the archive rule. Returns the file written.
+ * again). Returns the file written.
  */
-export async function changeTasks(machine, change, now) {
+export async function changeTasks(machine, change) {
   const entry = tasksCache()[machineKey(machine)];
   if (entry?.state === "invalid") throw new Error(`tasks.json illisible : ${entry.error}`);
   try {
@@ -114,16 +100,18 @@ export async function changeTasks(machine, change, now) {
       initial: () => emptyTasks(),
       change: (data) => change(migrateTasks(data)),
     });
-    const kept = await archiveOldTasks(machine, written, now);
-    publish(machine, kept.tasks, "ready");
-    return kept;
+    publish(machine, written.tasks, "ready");
+    return written;
   } catch (error) {
-    await syncTasks(machine);
+    await syncTasks(machine, { purge: false });
     throw error;
   }
 }
 
 /** changeTasks for one task: `update(task)` gives it back changed, or unchanged when nothing is to do. */
-export function changeTask(machine, id, update, now) {
-  return changeTasks(machine, (file) => ({ ...file, tasks: file.tasks.map((task) => (task.id === id ? update(task) : task)) }), now);
+export function changeTask(machine, id, update) {
+  return changeTasks(machine, (file) => ({ ...file, tasks: file.tasks.map((task) => (task.id === id ? update(task) : task)) }));
 }
+
+/** A finished task leaves its machine's tasks.json. */
+export const finishTask = (machine, id) => changeTasks(machine, (file) => removeTask(file, id));

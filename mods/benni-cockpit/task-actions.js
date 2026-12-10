@@ -2,37 +2,38 @@ import { moreText } from "./porcelain.js";
 import { stepText } from "./task-operations.js";
 import { taskKey } from "./task-links.js";
 
-// What a task row offers and shows around the worker's operations: its status buttons, the busy
+// What a task row and a task's session offer and show around the worker's operations: their buttons, the busy
 // label or failure line of its last operation, the Nettoyer card, and which running tasks have
 // had no agent long enough for « Tout reprendre ». Plain values in and out.
 
 export const PAUSE_WHILE_WORKING = "L'agent travaille : la pause coupe son tour en cours. Le worktree et les fichiers restent.";
 export const RELAUNCH_TOOLTIP = "Session inconnue : une nouvelle conversation démarre sur la branche";
-export const LEFTOVER_TOOLTIP = "Son worktree est encore sur le disque";
+export const FINISH_TOOLTIP = "Supprime son worktree s'il en a un, puis retire la tâche de la liste";
 export const LOCAL_BRANCH_TOOLTIP = "La branche locale ; celle du remote reste";
 
-function resumeButtons(task) {
+const FINISH_BUTTON = { action: "clean", label: "Terminer", tint: "ansi5", tooltip: FINISH_TOOLTIP };
+
+/**
+ * A task row's status buttons on hover: [{ action, label, tint, tooltip }]. A row is a task with no
+ * session (groupOf): to launch, or to bring back.
+ */
+export function statusButtons(task) {
+  if (task.status === "idea" || task.status === "todo") return [{ action: "launch", label: "Lancer", tint: "accent", tooltip: null }];
   const known = Boolean(task.sessionId);
   return [
     { action: "resume", label: known ? "Reprendre" : "Relancer", tint: "accent", tooltip: known ? null : RELAUNCH_TOOLTIP },
-    { action: "clean", label: "Nettoyer", tint: "ansi5", tooltip: null },
+    FINISH_BUTTON,
   ];
 }
 
 /**
- * A task row's status buttons on hover: [{ action, label, tint, tooltip, confirm? }]. `live`: an
- * agent works on it; `agentWorking`: that agent is working now (Pause then asks a confirmation);
- * `leftover`: a done task whose worktree is still on disk.
+ * The buttons of a session that works on a task, on hover: [{ action, label, tint, tooltip, confirm? }].
+ * `agentWorking`: its agent is working now, so Pause asks a confirmation.
  */
-export function statusButtons(task, { live, agentWorking = false, leftover = false }) {
-  if (task.status === "idea" || task.status === "todo") return [{ action: "launch", label: "Lancer", tint: "accent", tooltip: null }];
-  if (task.status === "closed") return leftover ? [{ action: "clean", label: "Nettoyer", tint: "ansi5", tooltip: LEFTOVER_TOOLTIP }] : [];
-  if (task.status === "running" && live) {
-    return [{ action: "pause", label: "Pause", tint: "muted", tooltip: agentWorking ? PAUSE_WHILE_WORKING : null, confirm: agentWorking }];
-  }
-  if (task.status === "running" || task.status === "paused") return resumeButtons(task);
-  return [];
-}
+export const sessionButtons = ({ agentWorking }) => [
+  { action: "pause", label: "Pause", tint: "muted", tooltip: agentWorking ? PAUSE_WHILE_WORKING : null, confirm: agentWorking },
+  FINISH_BUTTON,
+];
 
 // The operations whose state shows on the row itself (Nettoyer's show in its card), with their busy
 // label and the start of their failure line.
@@ -108,6 +109,7 @@ function branchOption(result) {
 function resultCard(result) {
   if (result.outcome === "in-place") return { phase: "in-place" };
   if (result.outcome === "gone") return { phase: "gone", worktree: result.worktree };
+  if (result.outcome === "shared") return { phase: "shared", sharedWith: result.sharedWith };
   if (result.outcome === "dirty") {
     const count = result.fileCount ?? result.files.length;
     const shown = result.files.slice(0, CARD_FILES_SHOWN);
@@ -134,7 +136,7 @@ const failedCard = (entry) => ({ phase: "error", error: `Nettoyage impossible : 
 /**
  * What the Nettoyer card under a task shows, from its clean-check and clean progress entries (null
  * until the worker publishes them): { phase: "checking" | "clean" | "dirty" | "in-place" | "gone"
- * | "running" | "error" | "done", ...its texts }. A clean card may carry `deleteBranch`: { branch,
+ * | "shared" | "running" | "error" | "done", ...its texts }. A clean card may carry `deleteBranch`: { branch,
  * risky, warning }, the branch « Nettoyer et supprimer la branche » deletes and the commits it loses.
  */
 export function cleanCard({ check, clean }) {

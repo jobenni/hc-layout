@@ -20,11 +20,6 @@ test("a Claude that shows late, on the session its launch started it with, is it
   assert.equal(links.byTask["|12"], "t1");
 });
 
-test("a closed task never links", () => {
-  const links = linkAgents([agent({})], { "": [task({ status: "closed", sessionId: "s-1" })] });
-  assert.equal(links.byAgent.t1, undefined);
-});
-
 test("after /clear the terminal's task stays linked and says its session changed", () => {
   const tasks = { "": [task({ sessionId: "s-old", terminal: "t1" })] };
   const links = linkAgents([agent({ sessionId: "s-new", bindingSource: "clear" })], tasks);
@@ -69,7 +64,6 @@ test("Lier offers this machine's tasks without a live agent, most recently chang
     task({ id: 11, status: "paused", updatedAt: "2026-12-05T00:00:00.000Z" }),
     task({ id: 16, status: "todo", title: "Ajouter le mode sombre", updatedAt: "2026-12-08T00:00:00.000Z" }),
     task({ id: 21, status: "idea", title: "Badge Dock", updatedAt: "2026-12-02T00:00:00.000Z" }),
-    task({ id: 22, status: "closed", updatedAt: "2026-12-10T00:00:00.000Z" }),
   ];
   const linked = new Set(["|10"]);
   assert.deepEqual(linkCandidates("", tasks, linked, "").map((t) => t.id), [16, 11, 21, 9]);

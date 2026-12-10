@@ -24,7 +24,6 @@ import { RecordingStrips } from "./recording-strips.js";
 import { openRecordPicker } from "./recording-open.js";
 import { recordingSample } from "./recording-sample.js";
 import { LAUNCHES_KEY, REQUESTS_KEY, machineIsReady } from "./launcher.js";
-import { LEFTOVERS_KEY } from "./leftover-worktrees.js";
 import { tasksToResume, sessionTerminal } from "./task-operations.js";
 import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
 import { openLaunchDialog } from "./launch-open.js";
@@ -163,7 +162,6 @@ export class CockpitPanel {
       terminals: liveTerminals,
       launches: shared(LAUNCHES_KEY) ?? {},
       requests: shared(REQUESTS_KEY) ?? {},
-      leftovers: shared(LEFTOVERS_KEY) ?? {},
       machines: machines(),
       disks: shared(DISKS_KEY) ?? {},
       recording: this.recordingData(now),
@@ -185,7 +183,7 @@ export class CockpitPanel {
     for (const [machine, tasks] of Object.entries(tasksByMachine(data.tasks))) {
       for (const task of tasks) {
         const key = taskKey(machine, task.id);
-        if (live.has(key) || !task.sessionId || task.status === "closed") continue;
+        if (live.has(key) || !task.sessionId) continue;
         const address = sessionTerminal(data.terminals ?? [], task.sessionId);
         if (address) add(key, address);
       }
@@ -334,8 +332,14 @@ export class CockpitPanel {
     if (this.created?.address === row.address) {
       return [div().flex_none().text_size(11).text_color(t.dim).child(`Tâche ${this.created.id} créée`)];
     }
-    const busy = this.linkMenu?.address === row.address || this.creating === row.address;
-    if ((hovered || busy) && !inert) return [...(row.link ? [] : this.taskButtons(row, t)), chevron(false)];
+    const taskRow = this.sessionTaskRow(row);
+    const operation = taskRow ? this.taskView?.operations?.[taskRow.key] ?? null : null;
+    const busy = this.linkMenu?.address === row.address || this.creating === row.address || Boolean(operation?.busy)
+      || (Boolean(taskRow) && this.tasks.armedPause === taskRow.key);
+    if ((hovered || busy) && !inert) {
+      const buttons = taskRow ? this.tasks.sessionControls(taskRow, row.agent, operation, t) : row.link ? [] : this.taskButtons(row, t);
+      return [...buttons, chevron(false)];
+    }
     const showElapsed = (this.width ?? Infinity) >= BREAKPOINTS.elapsed;
     const elapsedBox = showElapsed ? div().w(28).flex_none().flex().justify_end().text_size(11).text_color(t.dim).child(elapsedText(now - row.changedAt)) : null;
     return [progressBox, elapsedBox].filter(Boolean);
@@ -372,10 +376,13 @@ export class CockpitPanel {
     const highlighted = agent.focused && !inert;
     const fill = highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : null;
     const error = this.agentErrors.get(address);
+    const taskRow = this.sessionTaskRow(row);
+    const taskLines = taskRow && !inert && this.taskView ? this.tasks.sessionLines(taskRow, this.taskView, t) : [];
     const body = v_flex().id(`agent-${address}`).relative().flex_none().px(10).py(2).rounded(7)
       .child(lineOne)
       .when(twoLines, (el) => el.child(lineTwo))
-      .when(Boolean(error) && !inert, (el) => el.child(div().pl(ROW_INDENT).pb(2).text_size(11).text_color(t.ansi1).whitespace_normal().child(error)));
+      .when(Boolean(error) && !inert, (el) => el.child(div().pl(ROW_INDENT).pb(2).text_size(11).text_color(t.ansi1).whitespace_normal().child(error)))
+      .children(taskLines);
     if (inert) {
       return body.opacity(ghost ? 0.4 : 0.5).when(!expanded && Boolean(fill), (el) => el.bg(fill)).when(waiting, (el) => el.child(alertBar(t)));
     }
@@ -393,6 +400,12 @@ export class CockpitPanel {
       .when(Boolean(fill), (el) => el.bg(fill))
       .when(!highlighted, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
       .when(waiting, (el) => el.child(alertBar(t)));
+  }
+
+  /** The task its session works on, as a Tâches row ({ key, machine, task, status }), or null. */
+  sessionTaskRow(row) {
+    if (!row.link || !row.task) return null;
+    return { key: row.link.key, machine: splitTaskKey(row.link.key).machine, task: row.task, status: row.task.status };
   }
 
   linkedTask(link, cache) {
@@ -422,7 +435,7 @@ export class CockpitPanel {
           });
           created = made.task;
           return made.file;
-        }, now);
+        });
         this.created = { address, id: created.id };
         cx.timer.after(CREATED_SHOWN_MS, (cx) => {
           if (this.created?.address === address) { this.created = null; cx.notify(); }
@@ -448,7 +461,7 @@ export class CockpitPanel {
     });
   }
 
-  // « Lier »: the task moves to En cours (when it was not) with the agent's session and terminal.
+  // « Lier »: the task goes in progress (when it was not) with the agent's session and terminal.
   linkTo(row, task, cx) {
     this.linkMenu = null;
     this.linkSearch.blur();
@@ -465,7 +478,7 @@ export class CockpitPanel {
   relink(row, cx) {
     const machine = row.machine ?? null;
     const sessionId = row.entry?.sessionId ?? null;
-    this.writeForAgent(row, (now) => changeTask(machine, row.task.id, (task) => transition(task, "relink", now, { sessionId, terminal: bareTerminal(machine, row.address) }), now), cx);
+    this.writeForAgent(row, (now) => changeTask(machine, row.task.id, (task) => transition(task, "relink", now, { sessionId, terminal: bareTerminal(machine, row.address) })), cx);
   }
 
   openLink(row, cx) {
@@ -546,14 +559,15 @@ export class CockpitPanel {
     ];
   }
 
-  // The detail's last line: « Tâche 12 · projet · branche », which shows the task's row, or « + tâche » and « Lier ».
+  // The detail's last line: « Tâche 12 · projet · branche » with Pause and Terminer, or « + tâche » and « Lier ».
   taskFooter(row, t) {
-    if (!row.task) return h_flex().gap(6).items_center().children(this.taskButtons(row, t));
+    const taskRow = this.sessionTaskRow(row);
+    if (!taskRow) return h_flex().gap(6).items_center().children(row.link ? [] : this.taskButtons(row, t));
     const parts = [`Tâche ${row.task.id}`, row.task.project, row.task.branch].filter(Boolean);
-    return div().id(`agent-task-${row.address}`).truncate().text_size(11).text_color(t.dim).cursor_pointer()
-      .hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.tasks.highlight(row.link.key, cx); })
-      .child(parts.join(" · "));
+    const operation = this.taskView?.operations?.[taskRow.key] ?? null;
+    return h_flex().gap(6).items_center()
+      .child(div().id(`agent-task-${row.address}`).flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(parts.join(" · ")))
+      .children(this.tasks.sessionControls(taskRow, row.agent, operation, t));
   }
 
   blockLabel(text, color, t) {
@@ -709,17 +723,25 @@ export class CockpitPanel {
       this.linkMenu = { address: data.hovered, highlighted: 0 };
       this.tasks.hovered = data.hoveredTask;
       this.tasks.menu = data.hoveredTask;
-      this.tasks.allClosed = false;
       this.tasks.open = new Set([data.openTask]);
       this.tasks.folded = new Set();
       this.tasks.addFocused = true;
       this.tasks.addError = "Tâche non créée : wsl n'est pas connectée";
       this.tasks.errors = new Map([["|17", "tasks.json change sans cesse : réessaie."]]);
-      this.tasks.highlighted = "|9";
       this.tasks.checkHovered = new Set(data.hoveredTasks);
       this.tasks.armedPause = data.armedPause;
       this.tasks.cards = new Map(data.cardTasks.map((key) => [key, { checkId: null, cleanId: null }]));
     }
+    const liveOf = this.liveAgentsOfTasks(data, links);
+    const operations = taskOperations(data.launches, data.requests);
+    const busyKeys = Object.keys(operations).filter((key) => operations[key].busy);
+    const tasksView = {
+      now, width: this.width ?? Infinity, cache: data.tasks, rows: taskRows(data.tasks), withSession: new Set([...liveOf.keys(), ...busyKeys]),
+      offline: data.offline, targetMachine: data.targetMachine, targetAway: data.targetAway, forceSkeleton: false,
+      operations, launches: data.launches, resumable: this.resumableCount(data, liveOf, operations, now),
+      resumeAll: Object.values(data.launches).find((entry) => entry?.kind === "resume-all" && entry.state === "running") ?? null,
+    };
+    this.taskView = checking() ? { ...tasksView, ...data.tasksView } : tasksView;
     const showHookNotice = needsHookNotice(data.agents, data.hook, this.hookHintDismissed);
     const cap = this.agentsCap();
     const listContent = checking()
@@ -729,14 +751,6 @@ export class CockpitPanel {
     const estimated = drawnRows * (ROW_HEIGHT.normal + ROW_HEIGHT.gap) + this.expanded.size * EXPANDED_ESTIMATE + 2 * ROW_HEIGHT.listPadding;
     const content = this.contentHeight ?? estimated;
     const listHeight = cap === null ? content : Math.min(content, cap);
-    const liveOf = this.liveAgentsOfTasks(data, links);
-    const operations = taskOperations(data.launches, data.requests);
-    const tasksView = {
-      now, width: this.width ?? Infinity, cache: data.tasks, rows: taskRows(data.tasks), liveOf, offline: data.offline,
-      targetMachine: data.targetMachine, targetAway: data.targetAway, focusPane, forceSkeleton: false,
-      operations, launches: data.launches, leftovers: data.leftovers, resumable: this.resumableCount(data, liveOf, operations, now),
-      resumeAll: Object.values(data.launches).find((entry) => entry?.kind === "resume-all" && entry.state === "running") ?? null,
-    };
     return v_flex().id("cockpit").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
@@ -756,7 +770,7 @@ export class CockpitPanel {
           if (height !== this.contentHeight) { this.contentHeight = height; cx.notify(); }
         })), { alwaysBar: content > listHeight })))
       .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
-      .child(this.tasks.render(checking() ? { ...tasksView, ...data.tasksView } : tasksView, t))
+      .child(this.tasks.render(this.taskView, t))
       .children(this.delegationsSection(data, links, now, t))
       .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
       .child(disksSection(diskRows({ machines: data.machines, disks: data.disks, now }), t, { pulse: checking() || now - this.startedAt >= SKELETON_AFTER_MS }));

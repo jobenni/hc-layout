@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyTasks, createTask, transition, placeOnTop, sortGroup, moveInGroup, migrateTasks, archiveSplit, ARCHIVE_PAST_CHARS, changeOneTask } from "../../mods/benni-cockpit/tasks.js";
+import { emptyTasks, createTask, transition, placeOnTop, sortGroup, moveInGroup, migrateTasks, changeOneTask, removeTask } from "../../mods/benni-cockpit/tasks.js";
 
 const NOW = "2026-12-10T14:00:00.000Z";
 
 test("a new task takes the highest id plus one, its status and both dates", () => {
-  const file = { version: 1, tasks: [{ id: 3, title: "a", status: "todo" }, { id: 7, title: "b", status: "closed" }] };
+  const file = { version: 1, tasks: [{ id: 3, title: "a", status: "todo" }, { id: 7, title: "b", status: "paused" }] };
   const { file: next, task } = createTask(file, { title: "Export CSV", status: "idea", now: NOW, order: -1 });
   assert.equal(task.id, 8);
   assert.equal(task.status, "idea");
@@ -16,6 +16,15 @@ test("a new task takes the highest id plus one, its status and both dates", () =
   assert.equal(next.tasks.length, 3);
   assert.deepEqual(next.tasks.at(-1), task);
   assert.equal(file.tasks.length, 2, "the file given is left as it was");
+  assert.equal(next.lastId, 8);
+});
+
+test("a finished task leaves the file, and its id is never given again", () => {
+  const { file: one } = createTask(emptyTasks(), { title: "a", now: NOW, order: 0 });
+  const { file: two } = createTask(one, { title: "b", now: NOW, order: 0 });
+  const left = removeTask(two, 2);
+  assert.deepEqual(left.tasks.map((task) => task.id), [1]);
+  assert.equal(createTask(left, { title: "c", now: NOW, order: 0 }).task.id, 3);
 });
 
 test("the first task of an empty file is task 1, à faire by default", () => {
@@ -49,9 +58,9 @@ test("a paused task resumed is running again with the same session", () => {
 });
 
 test("a move that makes no sense is refused with a French reason", () => {
-  assert.throws(() => transition(task({ status: "closed" }), "pause", LATER), { message: "Impossible de mettre en pause une tâche faite." });
+  assert.throws(() => transition(task({ status: "idea" }), "pause", LATER), { message: "Impossible de mettre en pause une idée." });
   assert.throws(() => transition(task({ status: "todo" }), "resume", LATER), { message: "Impossible de reprendre une tâche à faire." });
-  assert.throws(() => transition(task({ status: "closed" }), "link", LATER, { sessionId: "s-2", terminal: "t1" }), { message: "Impossible de lier une tâche faite." });
+  assert.throws(() => transition(task({ status: "running" }), "toTodo", LATER), { message: "Impossible de passer à faire une tâche en cours." });
 });
 
 test("linking an idea or a task to do puts it in progress with the agent's session and terminal", () => {
@@ -108,13 +117,8 @@ test("to the very top or bottom, a task gets an order past the end", () => {
   assert.ok(moveInGroup(groupRows(), "|10", "down").order > 4);
 });
 
-test("Fait lists the most recently closed first; other groups follow their order", () => {
-  const closed = [
-    { key: "|1", status: "closed", order: 1, updatedAt: "2026-12-01T10:00:00.000Z" },
-    { key: "|2", status: "closed", order: 2, updatedAt: "2026-12-09T10:00:00.000Z" },
-  ];
-  assert.deepEqual(sortGroup(closed).map((row) => row.key), ["|2", "|1"]);
-  assert.deepEqual(sortGroup([{ key: "a", order: 5 }, { key: "b", order: -1 }]).map((row) => row.key), ["b", "a"]);
+test("a group follows its order, ties by key", () => {
+  assert.deepEqual(sortGroup([{ key: "a", order: 5 }, { key: "c", order: -1 }, { key: "b", order: -1 }]).map((row) => row.key), ["b", "c", "a"]);
 });
 
 test("a file without version but with a tasks list becomes version 1, unknown fields kept", () => {
@@ -134,20 +138,12 @@ test("a file from a newer Cockpit is refused rather than rewritten as version 1"
   assert.throws(() => migrateTasks({ version: 2, tasks: [] }), { message: "tasks.json vient d'une version plus récente du Cockpit (2)." });
 });
 
-test("past 800 KiB, closed tasks older than a year leave for the archive; the rest stays", () => {
-  const today = "2026-12-10T12:00:00.000Z";
-  const old = { id: 1, status: "closed", updatedAt: "2025-11-01T00:00:00.000Z", brief: "x".repeat(500 * 1024) };
-  const recentClosed = { id: 2, status: "closed", updatedAt: "2026-06-01T00:00:00.000Z", brief: "" };
-  const oldOpen = { id: 3, status: "todo", updatedAt: "2024-01-01T00:00:00.000Z", brief: "y".repeat(400 * 1024) };
-  const split = archiveSplit({ version: 1, tasks: [old, recentClosed, oldOpen] }, today);
-  assert.deepEqual(split.archived.map((task) => task.id), [1]);
-  assert.deepEqual(split.kept.tasks.map((task) => task.id), [2, 3]);
-  assert.equal(ARCHIVE_PAST_CHARS, 800 * 1024);
-});
-
-test("under 800 KiB nothing is archived", () => {
-  const file = { version: 1, tasks: [{ id: 1, status: "closed", updatedAt: "2020-01-01T00:00:00.000Z" }] };
-  assert.equal(archiveSplit(file, "2026-12-10T12:00:00.000Z"), null);
+test("the done tasks older Cockpits kept are dropped, their ids staying taken", () => {
+  const migrated = migrateTasks({ version: 1, tasks: [{ id: 4, status: "todo" }, { id: 9, status: "closed" }] });
+  assert.deepEqual(migrated.tasks.map((task) => task.id), [4]);
+  assert.equal(migrated.lastId, 9);
+  assert.equal(createTask(migrated, { title: "x", now: NOW, order: 0 }).task.id, 10);
+  assert.equal(migrateTasks({ version: 1, lastId: 20, tasks: [{ id: 4, status: "todo" }] }).lastId, 20);
 });
 
 test("changing one task gives it back as written, or no task when the file no longer holds it", () => {

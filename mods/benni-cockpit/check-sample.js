@@ -40,11 +40,9 @@ export function checkSample(now) {
     tasks: sampleTasks(now), hoveredTask: "|16", openTask: "|17", targetMachine: null, targetAway: false,
     tasksView: { checkStates: true, cardStates: sampleCards() },
     terminals: [], launches: sampleLaunches(now), requests: {},
-    // Rows drawn as hovered, so every status button is built: Pause (calm and armed), Relancer,
-    // Reprendre, Nettoyer; and the rows that carry a Nettoyer card.
-    // Done tasks 40 and 41 kept their worktree: 40 hovered (Nettoyer), 41 at rest (« worktree restant »).
-    hoveredTasks: ["|12", "|15", "|9", "|11", "|40"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
-    leftovers: { "|40": true, "|41": true },
+    // Rows drawn as hovered, so every status button is built: Lancer, Relancer, Reprendre, Terminer
+    // (Pause, armed, on the hovered session t7 of task 15); and the tasks that carry a Nettoyer card.
+    hoveredTasks: ["|16", "|9", "|11"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
     ...sampleDisks(now),
   };
 }
@@ -63,7 +61,7 @@ function sampleDisks(now) {
 }
 
 // One Nettoyer card in each phase, on the paused tasks 30 to 37: 31 offers to delete a branch that
-// holds commits found nowhere else, 36 one that is pushed.
+// holds commits found nowhere else, 36 one that is pushed; and one under the session of task 12.
 function sampleCards() {
   const files = [{ code: "M", path: "src/parser.ts" }, { code: "A", path: "src/lexer.ts" }, { code: "??", path: "notes/bench.md" }, { code: "D", path: "old/format.ts" }];
   return {
@@ -85,6 +83,7 @@ function sampleCards() {
       deleteBranch: { branch: "test", risky: false, warning: null },
     },
     "|37": { phase: "gone", worktree: "/w/hc-layout/feat-x" },
+    "|12": { phase: "shared", sharedWith: 9 },
   };
 }
 
@@ -100,15 +99,15 @@ function sampleLaunches(now) {
   };
 }
 
-// Every Tâches state: a linked task, one whose agent ran /clear, one without agent, a brief opened,
-// a proposal, paused, ideas, more than 20 done, a machine offline and one whose file does not parse.
+// Every Tâches state: tasks in progress shown by their session (one whose agent ran /clear), one
+// without agent (in En pause), a brief opened, a proposal, paused, ideas, a machine offline and one
+// whose file does not parse.
 function sampleTasks(now) {
   const iso = (ms) => new Date(ms).toISOString();
   const task = (id, status, fields = {}) => ({
     id, title: `Tâche ${id}`, brief: "", status, project: "", machine: "", branch: "", folder: "", sessionId: null, terminal: null,
     order: id, createdAt: iso(now - 2 * 86400000), updatedAt: iso(now - id * 60000), ...fields,
   });
-  const closed = Array.from({ length: 22 }, (_, i) => task(40 + i, "closed", { title: `Tâche faite ${i + 1}` }));
   return {
     "": {
       state: "ready", error: "", everRead: true,
@@ -122,7 +121,6 @@ function sampleTasks(now) {
         task(21, "idea", { title: "Badge Dock pour les questions", addedBy: "s-t4", createdAt: iso(now - 3600000) }),
         task(15, "running", { title: "Migration tasks.json v2", project: "hc-layout", branch: "feat/tasks-v2", sessionId: "s-t7", terminal: "t7" }),
         ...[30, 31, 32, 33, 34, 35, 36, 37].map((id) => task(id, "paused", { title: `Tâche à nettoyer ${id}`, project: "hc-layout", branch: `feat/nettoyage-${id}`, sessionId: `s-${id}` })),
-        ...closed,
       ],
     },
     wsl: { state: "offline", error: "wsl n'est pas connectée", everRead: true, tasks: [task(3, "todo", { title: "Lire le mergeStatus ADO", machine: "wsl" })] },

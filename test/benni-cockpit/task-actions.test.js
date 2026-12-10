@@ -1,28 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { statusButtons, taskOperations, cleanCard, codeTint, withoutAgentSince, resumableNow, orphansText, resumeAllLabel } from "../../mods/benni-cockpit/task-actions.js";
+import { statusButtons, sessionButtons, taskOperations, cleanCard, codeTint, withoutAgentSince, resumableNow, orphansText, resumeAllLabel } from "../../mods/benni-cockpit/task-actions.js";
 
 const task = (status, fields = {}) => ({ id: 9, status, sessionId: "s-9", folder: "/w/x", ...fields });
 const labels = (buttons) => buttons.map((button) => [button.action, button.label, button.tint]);
 
-test("ideas and tasks to do offer Lancer; done tasks offer nothing", () => {
-  assert.deepEqual(labels(statusButtons(task("idea"), { live: false })), [["launch", "Lancer", "accent"]]);
-  assert.deepEqual(labels(statusButtons(task("todo"), { live: false })), [["launch", "Lancer", "accent"]]);
-  assert.deepEqual(statusButtons(task("closed"), { live: false }), []);
+test("ideas and tasks to do offer Lancer", () => {
+  assert.deepEqual(labels(statusButtons(task("idea"))), [["launch", "Lancer", "accent"]]);
+  assert.deepEqual(labels(statusButtons(task("todo"))), [["launch", "Lancer", "accent"]]);
 });
 
-test("a running task with its agent offers Pause, which asks a confirmation while the agent works", () => {
-  const [calm] = statusButtons(task("running"), { live: true, agentWorking: false });
+test("a task's session offers Pause, which asks a confirmation while the agent works, and Terminer", () => {
+  const [calm, finish] = sessionButtons({ agentWorking: false });
   assert.deepEqual([calm.action, calm.label, calm.tint, calm.confirm], ["pause", "Pause", "muted", false]);
-  const [working] = statusButtons(task("running"), { live: true, agentWorking: true });
+  assert.deepEqual([finish.action, finish.label, finish.tint], ["clean", "Terminer", "ansi5"]);
+  const [working] = sessionButtons({ agentWorking: true });
   assert.equal(working.confirm, true);
   assert.equal(working.tooltip, "L'agent travaille : la pause coupe son tour en cours. Le worktree et les fichiers restent.");
 });
 
-test("a paused task, or a running one without agent, offers Reprendre and Nettoyer; Relancer when no session is known", () => {
-  assert.deepEqual(labels(statusButtons(task("paused"), { live: false })), [["resume", "Reprendre", "accent"], ["clean", "Nettoyer", "ansi5"]]);
-  assert.deepEqual(labels(statusButtons(task("running"), { live: false })), [["resume", "Reprendre", "accent"], ["clean", "Nettoyer", "ansi5"]]);
-  const [relaunch] = statusButtons(task("paused", { sessionId: null }), { live: false });
+test("a paused task, or a running one without agent, offers Reprendre and Terminer; Relancer when no session is known", () => {
+  assert.deepEqual(labels(statusButtons(task("paused"))), [["resume", "Reprendre", "accent"], ["clean", "Terminer", "ansi5"]]);
+  assert.deepEqual(labels(statusButtons(task("running"))), [["resume", "Reprendre", "accent"], ["clean", "Terminer", "ansi5"]]);
+  const [relaunch] = statusButtons(task("paused", { sessionId: null }));
   assert.deepEqual([relaunch.label, relaunch.tooltip], ["Relancer", "Session inconnue : une nouvelle conversation démarre sur la branche"]);
 });
 
@@ -157,10 +157,9 @@ test("Tout reprendre shows its count, then the reprise under way", () => {
   assert.equal(resumeAllLabel(3, { ...running, state: "done" }), "Tout reprendre (3)");
 });
 
-test("a done task offers Nettoyer only while its worktree is still on disk", () => {
-  assert.deepEqual(statusButtons(task("closed"), { live: false, leftover: false }), []);
-  const [clean] = statusButtons(task("closed"), { live: false, leftover: true });
-  assert.deepEqual([clean.action, clean.label, clean.tint, clean.tooltip], ["clean", "Nettoyer", "ansi5", "Son worktree est encore sur le disque"]);
+test("a worktree another task works in makes the card say there is nothing to remove, naming that task", () => {
+  const check = entry("c", "clean-check", "", 11, "done", { result: { outcome: "shared", sharedWith: 4, worktree: "/w/x", branch: "b", files: [], fileCount: 0 } });
+  assert.deepEqual(cleanCard({ check, clean: null }), { phase: "shared", sharedWith: 4 });
 });
 
 test("a vanished worktree makes the card say there is nothing to remove", () => {

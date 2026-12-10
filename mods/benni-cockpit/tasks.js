@@ -1,19 +1,24 @@
 // The task list of one machine (its benni/tasks.json): creation, status changes, manual order and
 // the file's migration. Plain values in and out; the file is read and written elsewhere.
 //
-// File: { version: 1, tasks: [{ id, title, brief, status, project, machine, branch, folder,
+// File: { version: 1, lastId, tasks: [{ id, title, brief, status, project, machine, branch, folder,
 //         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId?, worktree?, model?, effort?, skill? }] }
+// A finished task leaves the file; lastId, the highest id ever given, keeps its id from coming back.
 // worktree: whether its launch made a worktree (false: in place); older tasks follow their project.
 // model, effort: what its launch gave claude ("" its default); a resume or Relancer gives them again.
 // skill: the skill its launch put before Claude's first message, or the one chosen when it was added for later.
 // launchSessionId: the session a launch or Relancer started Claude on, until that agent shows.
 
 export const TASKS_VERSION = 1;
-export const STATUSES = ["idea", "todo", "running", "paused", "closed"];
+export const STATUSES = ["idea", "todo", "running", "paused"];
+// What older Cockpits wrote for a finished task: migrateTasks drops those.
+const FINISHED_STATUS = "closed";
+export const isFinished = (task) => task.status === FINISHED_STATUS;
 
 export const emptyTasks = () => ({ version: TASKS_VERSION, tasks: [] });
 
-const nextId = (tasks) => tasks.reduce((highest, task) => (Number.isInteger(task.id) && task.id > highest ? task.id : highest), 0) + 1;
+const highestId = (tasks, lastId) =>
+  tasks.reduce((highest, task) => (Number.isInteger(task.id) && task.id > highest ? task.id : highest), Number.isInteger(lastId) ? lastId : 0);
 
 /**
  * Adds a task (status "todo" unless "idea" or another is given) with the next id of this file.
@@ -21,7 +26,7 @@ const nextId = (tasks) => tasks.reduce((highest, task) => (Number.isInteger(task
  */
 export function createTask(file, { title, brief = "", status = "todo", project = "", machine = "", branch = "", folder = "", sessionId = null, terminal = null, order, now, addedBy = null, model = "", effort = "", skill = "" }) {
   const task = {
-    id: nextId(file.tasks),
+    id: highestId(file.tasks, file.lastId) + 1,
     title,
     brief,
     status,
@@ -39,8 +44,11 @@ export function createTask(file, { title, brief = "", status = "todo", project =
     ...(effort ? { effort } : {}),
     ...(skill ? { skill } : {}),
   };
-  return { file: { ...file, tasks: [...file.tasks, task] }, task };
+  return { file: { ...file, lastId: task.id, tasks: [...file.tasks, task] }, task };
 }
+
+/** The file without task `id` (a finished task leaves the list). */
+export const removeTask = (file, id) => ({ ...file, tasks: file.tasks.filter((task) => task.id !== id) });
 
 /** { file, task }: `change(task, file)` applied to task `id`; task is null (and the file unchanged) when the file holds no such task. */
 export function changeOneTask(file, id, change) {
@@ -55,12 +63,12 @@ export function changeOneTask(file, id, change) {
 
 // For each action: the statuses it accepts, the status it gives (null: unchanged), its French verb.
 const ACTIONS = {
-  toIdea: { from: ["todo", "paused", "closed"], to: "idea", verb: "passer en idée" },
-  toTodo: { from: ["idea", "paused", "closed"], to: "todo", verb: "passer à faire" },
+  toIdea: { from: ["todo", "paused"], to: "idea", verb: "passer en idée" },
+  toTodo: { from: ["idea", "paused"], to: "todo", verb: "passer à faire" },
   start: { from: ["idea", "todo"], to: "running", verb: "lancer" },
   pause: { from: ["running"], to: "paused", verb: "mettre en pause" },
   resume: { from: ["paused", "running"], to: "running", verb: "reprendre" },
-  close: { from: ["idea", "todo", "running", "paused"], to: "closed", verb: "marquer faite" },
+  finish: { from: ["idea", "todo", "running", "paused"], to: null, verb: "terminer" },
   link: { from: ["idea", "todo", "running", "paused"], to: "running", verb: "lier" },
   relink: { from: ["running", "paused"], to: null, verb: "relier" },
 };
@@ -70,7 +78,6 @@ const STATUS_PHRASES = {
   todo: "une tâche à faire",
   running: "une tâche en cours",
   paused: "une tâche en pause",
-  closed: "une tâche faite",
 };
 
 /** Whether `action` applies to `task` now (the menu offers only those). */
@@ -107,17 +114,8 @@ export function placeOnTop(rows) {
 
 const orderOf = (row) => (typeof row.order === "number" && Number.isFinite(row.order) ? row.order : 0);
 
-/**
- * One group's rows in display order: by `order` (ties by key), except Fait (status "closed"),
- * most recently changed first. Rows carry { key, order, updatedAt, status? }.
- */
-export function sortGroup(rows) {
-  const closed = rows.length > 0 && rows.every((row) => row.status === "closed");
-  return [...rows].sort((a, b) => {
-    if (closed) return String(b.updatedAt).localeCompare(String(a.updatedAt)) || String(a.key).localeCompare(String(b.key));
-    return orderOf(a) - orderOf(b) || String(a.key).localeCompare(String(b.key));
-  });
-}
+/** One group's rows in display order: by `order`, ties by key. Rows carry { key, order }. */
+export const sortGroup = (rows) => [...rows].sort((a, b) => orderOf(a) - orderOf(b) || String(a.key).localeCompare(String(b.key)));
 
 /** An order strictly between two neighbours' (null: no neighbour on that side). */
 export function orderBetween(before, after) {
@@ -146,8 +144,9 @@ export function moveInGroup(rows, key, direction) {
 const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /**
- * A parsed tasks.json brought to the current version, every unknown field kept. Throws when the JSON
- * is not a task list, so a write never replaces a file someone else made.
+ * A parsed tasks.json brought to the current version, every unknown field kept, without the finished
+ * tasks older Cockpits kept (their ids stay taken through lastId). Throws when the JSON is not a task
+ * list, so a write never replaces a file someone else made.
  */
 export function migrateTasks(json) {
   if (!isPlainObject(json) || !Array.isArray(json.tasks) || !json.tasks.every(isPlainObject)) {
@@ -156,23 +155,6 @@ export function migrateTasks(json) {
   if (typeof json.version === "number" && json.version > TASKS_VERSION) {
     throw new Error(`tasks.json vient d'une version plus récente du Cockpit (${json.version}).`);
   }
-  return { ...json, version: TASKS_VERSION };
-}
-
-// readTextFile reads 1 MiB at most: past this size, old closed tasks move to benni/tasks-archive.json.
-export const ARCHIVE_PAST_CHARS = 800 * 1024;
-const ARCHIVE_AFTER_MS = 365 * 24 * 3600 * 1000;
-const fileChars = (file) => JSON.stringify(file, null, 2).length + 1;
-
-/**
- * When the file passes ARCHIVE_PAST_CHARS: { kept, archived }, the file without its closed tasks
- * unchanged for a year, and those tasks; else null. `now`: ISO 8601.
- */
-export function archiveSplit(file, now) {
-  if (fileChars(file) <= ARCHIVE_PAST_CHARS) return null;
-  const cutoff = Date.parse(now) - ARCHIVE_AFTER_MS;
-  const isOld = (task) => task.status === "closed" && Date.parse(task.updatedAt) < cutoff;
-  const archived = file.tasks.filter(isOld);
-  if (archived.length === 0) return null;
-  return { kept: { ...file, tasks: file.tasks.filter((task) => !isOld(task)) }, archived };
+  const lastId = highestId(json.tasks, json.lastId);
+  return { ...json, version: TASKS_VERSION, lastId, tasks: json.tasks.filter((task) => !isFinished(task)) };
 }
