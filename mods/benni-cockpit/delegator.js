@@ -25,6 +25,8 @@ const LOOK_TIMEOUT_MS = 15000;
 const HC_READ_LINES = "200";
 // hc get failing this many times in a row: the delegation's terminal is gone.
 const UNREADABLE_LOOKS = 3;
+// The panel shows this many output lines: shared() carries no more (every mod redraws when it changes).
+const PUBLISHED_LINES = 12;
 // A running delegation with no terminal yet after this long was being prepared by a worker that stopped.
 const PREPARE_AT_MOST_MS = 5 * 60000;
 
@@ -32,6 +34,7 @@ const messageOf = (error) => String(error?.message ?? error);
 const emptyFile = () => ({ version: 1, delegations: [] });
 const delegationIdOf = (path) => path.split("/").pop().replace(/\.json(\.taking-\d+)?$/, "");
 const isActive = (delegation) => delegation.status === "queued" || delegation.status === "running";
+const lastLines = (text, count) => String(text ?? "").replace(/\s+$/, "").split("\n").slice(-count).join("\n");
 
 /** How an agent on `machine` runs deleg (the hook gives it the same path). */
 async function delegCommandOn(machine) {
@@ -75,7 +78,8 @@ export class Delegator {
     for (const [key, file] of Object.entries(this.files)) {
       next[key] = { delegations: file.delegations.map((delegation) => {
         const tail = this.tails[`${key}|${delegation.id}`];
-        return delegation.status === "running" && tail !== undefined ? { ...delegation, output: tail } : delegation;
+        const output = delegation.status === "running" && tail !== undefined ? tail : delegation.output;
+        return { ...delegation, output: lastLines(output, PUBLISHED_LINES) };
       }) };
     }
     if (JSON.stringify(shared(DELEGATIONS_KEY) ?? null) !== JSON.stringify(next)) setShared(DELEGATIONS_KEY, next);
@@ -88,11 +92,14 @@ export class Delegator {
       .map(([key]) => key);
   }
 
-  /** Writes `change(file)` into the requester's delegations.json (compare and swap) and keeps what was written. */
+  /**
+   * Writes `change(file)`, pruned, into the requester's delegations.json (compare and swap) and keeps
+   * what was written: every write prunes, so outputs that end never take the file past what a mod reads.
+   */
   async change(key, change) {
     const written = await changeMachineJson(machineOfKey(key), DELEGATIONS_FILE, {
       initial: emptyFile,
-      change: (file) => change({ version: 1, ...file, delegations: Array.isArray(file?.delegations) ? file.delegations : [] }),
+      change: (file) => prune(change({ version: 1, ...file, delegations: Array.isArray(file?.delegations) ? file.delegations : [] }), Date.now()),
     });
     this.files[key] = written;
     this.publish();
@@ -158,7 +165,7 @@ export class Delegator {
       for (const id of cancelled) {
         if (next.delegations.find((delegation) => delegation.id === id)?.status === "queued") next = cancel(next, id, now);
       }
-      return prune(next, now);
+      return next;
     });
     for (const id of cancelled) {
       const delegation = file.delegations.find((candidate) => candidate.id === id);
@@ -217,9 +224,9 @@ export class Delegator {
       address = appId(delegation.machine, runAddressOf(started.stdout || started.stderr));
       await this.change(key, (current) => attach(current, delegation.id, address));
     } catch (error) {
-      const ended = await this.change(key, (current) => finish(current, delegation.id, { error: messageOf(error) }, Date.now())).catch(() => null);
-      // Cancelled while it was being prepared: its terminal must not run on.
-      if (address && ended?.delegations.find((candidate) => candidate.id === delegation.id)?.status === "cancelled") {
+      await this.change(key, (current) => finish(current, delegation.id, { error: messageOf(error) }, Date.now())).catch(() => null);
+      // Started but not recorded (cancelled meanwhile, or the write failed): it must not run outside the limit.
+      if (address) {
         await hc(["kill", address]).catch(() => null);
         await hc(["rm", address]).catch(() => null);
       }
