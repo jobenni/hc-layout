@@ -2,7 +2,8 @@
 // the file's migration. Plain values in and out; the file is read and written elsewhere.
 //
 // File: { version: 1, tasks: [{ id, title, brief, status, project, machine, branch, folder,
-//         sessionId, terminal, order, createdAt, updatedAt, addedBy? }] }
+//         sessionId, terminal, order, createdAt, updatedAt, addedBy?, launchSessionId? }] }
+// launchSessionId: the session a launch or Relancer started Claude on, until that agent shows.
 
 export const TASKS_VERSION = 1;
 export const STATUSES = ["idea", "todo", "running", "paused", "closed"];

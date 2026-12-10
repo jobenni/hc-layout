@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addRequest, pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, checkoutOf, closeTarget, resumeMode, cleanOutcome, tasksToResume, sessionTerminal, stepText, launchFailedNotice, resumeAllNotice, cleanedNotice } from "../../mods/benni-cockpit/task-operations.js";
+import { addRequest, pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, checkoutOf, closeTarget, resumeMode, cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, stepText, launchFailedNotice, resumeAllNotice, cleanedNotice } from "../../mods/benni-cockpit/task-operations.js";
 
 const NOW = Date.parse("2026-12-10T14:00:00Z");
 
@@ -87,6 +87,12 @@ test("Nettoyer refuses uncommitted files unless forced, and has nothing to remov
 test("commits on no branch (a detached HEAD) stop Nettoyer like uncommitted files, unless forced", () => {
   assert.deepEqual(cleanOutcome({ linked: true, files: [], strayCommits: 2, force: false }), { outcome: "dirty" });
   assert.deepEqual(cleanOutcome({ linked: true, files: [], strayCommits: 2, force: true }), { outcome: "remove", force: true });
+});
+
+test("a task's agent is looked for by its session, else by the one its launch started Claude on", () => {
+  assert.equal(sessionToFind({ sessionId: "s-1", launchSessionId: null }), "s-1");
+  assert.equal(sessionToFind({ sessionId: null, launchSessionId: "s-2" }), "s-2");
+  assert.equal(sessionToFind({ sessionId: null }), null);
 });
 
 test("Tout reprendre takes the running tasks with no live agent and no operation under way, on reachable machines, in list order", () => {

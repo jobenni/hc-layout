@@ -29,7 +29,8 @@ const CHANGED_SESSION_SOURCES = new Set(["clear", "resume"]);
 /**
  * agents: [{ address, machine (key), sessionId, terminal (bare), bindingSource }].
  * tasksByMachine: { [machineKey]: tasks }. A task (not closed) holding the agent's session is its
- * task. Failing that, a running task of its terminal is too when the task has no session (`adopt`
+ * task, and so is one with no session yet whose launch started Claude on it (`launchSessionId`, a
+ * Claude that showed after the launch stopped waiting: `adopt`). Failing that, a running task of its terminal is too when the task has no session (`adopt`
  * when the agent has one: the worker writes it; an agent with none, another program than Claude,
  * stays linked by its terminal) or when /clear or a resume started another one there
  * (`sessionChanged`: the « Relier » chip). Returns { byAgent: { [address]: { key, sessionChanged,
@@ -48,7 +49,10 @@ export function linkAgents(agents, tasksByMachine) {
   for (const agent of agents) {
     const tasks = tasksByMachine[agent.machine] ?? [];
     const own = agent.sessionId ? tasks.find((task) => task.status !== "closed" && task.sessionId === agent.sessionId && free(agent, task)) : null;
+    const launched = own || !agent.sessionId ? null
+      : tasks.find((task) => task.status !== "closed" && !task.sessionId && task.launchSessionId === agent.sessionId && free(agent, task));
     if (own) link(agent, own, {});
+    else if (launched) link(agent, launched, { adopt: true });
     else waiting.push(agent);
   }
   for (const agent of waiting) {

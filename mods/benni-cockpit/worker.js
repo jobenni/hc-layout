@@ -509,7 +509,7 @@ export class CockpitWorker {
       const task = tasks[machine]?.find((candidate) => candidate.id === id);
       if (!task || cache[machine]?.state !== "ready") continue;
       if (link.adopt) {
-        this.writeTask(machine, id, (current) => (current.sessionId ? current : { ...current, sessionId: entry.sessionId, updatedAt: new Date().toISOString() }), cx);
+        this.writeTask(machine, id, (current) => (current.sessionId ? current : { ...current, sessionId: entry.sessionId, launchSessionId: null, updatedAt: new Date().toISOString() }), cx);
       } else {
         const title = titleToFollow(task, entry.title);
         if (title) this.writeTask(machine, id, (current) => (current.title === title ? current : { ...current, title, updatedAt: new Date().toISOString() }), cx);

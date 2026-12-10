@@ -13,6 +13,13 @@ test("an agent is linked to the task holding its session, on its own machine onl
   assert.deepEqual(links.byTask, { "|12": "t1" });
 });
 
+test("a Claude that shows late, on the session its launch started it with, is its task's agent and gives it that session", () => {
+  const tasks = { "": [task({ sessionId: null, launchSessionId: "s-1" })] };
+  const links = linkAgents([agent({ sessionId: "s-1" })], tasks);
+  assert.deepEqual(links.byAgent.t1, { key: taskKey("", 12), sessionChanged: false, adopt: true });
+  assert.equal(links.byTask["|12"], "t1");
+});
+
 test("a closed task never links", () => {
   const links = linkAgents([agent({})], { "": [task({ status: "closed", sessionId: "s-1" })] });
   assert.equal(links.byAgent.t1, undefined);

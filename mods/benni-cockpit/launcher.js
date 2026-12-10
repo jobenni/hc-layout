@@ -14,7 +14,7 @@ import { readProjects, readContext } from "./projects-store.js";
 import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, randomUuid } from "./launch-plan.js";
 import {
   pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, stepText, closeTarget, resumeMode,
-  cleanOutcome, tasksToResume, sessionTerminal, launchFailedNotice, resumeAllNotice, cleanedNotice,
+  cleanOutcome, tasksToResume, sessionTerminal, sessionToFind, launchFailedNotice, resumeAllNotice, cleanedNotice,
 } from "./task-operations.js";
 import { parsePorcelain, splitIgnored } from "./porcelain.js";
 import {
@@ -134,10 +134,10 @@ export class Launcher {
     return linkAgents(linkInputs(agents(), model && typeof model === "object" ? model : {}), tasksByMachine(tasksCache()));
   }
 
-  /** The live agent of a task: the one linked to it, else the terminal started with its session. */
+  /** The live agent of a task: the one linked to it, else the terminal started with its session (sessionToFind). */
   agentOf(machineKey, task) {
-    const address = this.links().byTask[taskKey(machineKey, task.id)]
-      ?? (task.sessionId ? sessionTerminal(terminals(), task.sessionId) : null);
+    const session = sessionToFind(task);
+    const address = this.links().byTask[taskKey(machineKey, task.id)] ?? (session ? sessionTerminal(terminals(), session) : null);
     return address ? agents().find((agent) => agent.address === address) ?? null : null;
   }
 
@@ -179,7 +179,8 @@ export class Launcher {
   /**
    * Opens the task's space with its agent started on `sessionId` and waits for it. Only once the
    * agent shows are its session and terminal written to the task: a session Claude never started
-   * is never recorded, so the row offers Relancer rather than a --resume that cannot work.
+   * is never recorded, so the row offers Relancer rather than a --resume that cannot work. A new
+   * session is kept meanwhile as `launchSessionId`, by which a Claude that shows late is still found.
    */
   async openAgentSpace(entry, { machineKey, task, sessionId, folder, argv, priming, focus }) {
     const machine = machineOfKey(machineKey);
@@ -190,7 +191,7 @@ export class Launcher {
     entry = this.step(entry, "agent", "running", {});
     const address = await this.waitForAgent(sessionId);
     if (!address) return { entry: this.step(entry, "agent", "failed", {}, stepText("agent", "failed", {})), appeared: false };
-    await this.writeTask(machineKey, task.id, (current) => ({ ...current, sessionId, terminal: bareTerminal(machine, address), updatedAt: nowIso() }));
+    await this.writeTask(machineKey, task.id, (current) => ({ ...current, sessionId, launchSessionId: null, terminal: bareTerminal(machine, address), updatedAt: nowIso() }));
     return { entry: this.step(entry, "agent", "done", {}), appeared: true };
   }
 
@@ -273,8 +274,9 @@ export class Launcher {
 
       const sessionId = randomUuid();
       const context = project.id ? await readContext(projectsMachine, project.id) : "";
-      task = await this.writeTask(machineKey, task.id, (current, file) => transition(current, "start", nowIso(), {
-        sessionId: null, terminal: null, branch, folder, topOrder: topOfGroup(tasksCache(), machineKey, file, "running"),
+      task = await this.writeTask(machineKey, task.id, (current, file) => ({
+        ...transition(current, "start", nowIso(), { sessionId: null, terminal: null, branch, folder, topOrder: topOfGroup(tasksCache(), machineKey, file, "running") }),
+        launchSessionId: sessionId,
       }));
       const tab = tabName(task.id, task.title);
       const opened = await this.openAgentSpace(entry, {
@@ -373,7 +375,7 @@ export class Launcher {
       const context = project ? await readContext(projectsMachine, project.id).catch(() => "") : "";
       const written = await this.writeTask(machineKey, task.id, (current, file) => ({
         ...transition(current, "resume", nowIso(), { topOrder: topOfGroup(tasksCache(), machineKey, file, "running") }),
-        folder,
+        folder, ...(relaunch ? { launchSessionId: sessionId } : {}),
       }));
       const tab = tabName(written.id, written.title);
       const opened = await this.openAgentSpace(entry, {
@@ -436,7 +438,7 @@ export class Launcher {
     const liveTerminals = terminals();
     const linkedKeys = new Set(Object.keys(this.links().byTask));
     for (const [machine, tasks] of Object.entries(tasksByMachine(tasksCache()))) {
-      for (const task of tasks) if (task.sessionId && sessionTerminal(liveTerminals, task.sessionId)) linkedKeys.add(taskKey(machine, task.id));
+      for (const task of tasks) if (sessionToFind(task) && sessionTerminal(liveTerminals, sessionToFind(task))) linkedKeys.add(taskKey(machine, task.id));
     }
     const list = tasksToResume(tasksByMachine(tasksCache()), { linkedKeys, busyKeys: this.busy, readyMachines });
     let entry = this.publish(startProgress({ id: request.id, kind: "resume-all" }, ["resume-all"], Date.now()));

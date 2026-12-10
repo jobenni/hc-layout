@@ -132,6 +132,13 @@ export function tasksToResume(tasksByMachine, { linkedKeys, busyKeys, readyMachi
   return sortGroup(rows).map(({ machine, id }) => ({ machine, id }));
 }
 
+/**
+ * The session a task's Claude runs on: its own, else the one its last launch or Relancer started
+ * Claude with (`launchSessionId`, kept until that agent shows), so an agent that shows late is
+ * still its task's.
+ */
+export const sessionToFind = (task) => task.sessionId || task.launchSessionId || null;
+
 const SESSION_FLAGS = new Set(["--session-id", "--resume"]);
 
 /**
