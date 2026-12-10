@@ -60,8 +60,8 @@ export class CockpitPanel {
     this.hookHintDismissed = localStorage.getItem("hook.hint.dismissed") === "true";
     if (checking()) return;
     cx.timer.every(ELAPSED_REFRESH_MS, (cx) => {
-      const shown = findNode(layout(), COCKPIT_NODE)?.hidden === false;
-      if (shown && window()?.visible) cx.notify();
+      const node = findNode(layout(), COCKPIT_NODE);
+      if (node && !node.hidden && window()?.visible) cx.notify();
     });
   }
 
@@ -219,7 +219,7 @@ export class CockpitPanel {
       .children([this.machineTag(row, offline, t)].filter(Boolean));
     const highlighted = agent.focused && !inert;
     const fill = highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : null;
-    const body = v_flex().id(`agent-${address}`).relative().px(10).py(2).rounded(7)
+    const body = v_flex().id(`agent-${address}`).relative().flex_none().px(10).py(2).rounded(7)
       .child(lineOne)
       .when(twoLines, (el) => el.child(lineTwo));
     if (inert) {
@@ -229,7 +229,7 @@ export class CockpitPanel {
       .on_hover((isHovered, cx) => this.hoverRow(address, isHovered, cx))
       .on_click(() => focusPane(agent.pane));
     if (expanded) {
-      return v_flex().id(`agent-card-${address}`).relative().rounded(8).border_1()
+      return v_flex().id(`agent-card-${address}`).relative().flex_none().rounded(8).border_1()
         .border_color(waiting ? t.blocked + "40" : t.border).bg(highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : t.surface)
         .when(waiting, (el) => el.child(alertBar(t)))
         .child(live.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
