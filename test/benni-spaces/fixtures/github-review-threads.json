@@ -1,0 +1,82 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "nodes": [
+            {
+              "id": "PRRT_fixture1",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "src/export.ts",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Pourquoi ne pas réutiliser jsonText ?\n\nIl fait déjà l'échappement.",
+                    "url": "https://github.com/owner/repo/pull/42#discussion_r1"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_fixture2",
+              "isResolved": true,
+              "isOutdated": false,
+              "path": "src/export.ts",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Renomme cette variable.",
+                    "url": "https://github.com/owner/repo/pull/42#discussion_r2"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_fixture3",
+              "isResolved": true,
+              "isOutdated": true,
+              "path": "src/old.ts",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Ce fichier va disparaître.",
+                    "url": "https://github.com/owner/repo/pull/42#discussion_r3"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_fixture4",
+              "isResolved": false,
+              "isOutdated": true,
+              "path": "src/moved.ts",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Ligne déplacée depuis.",
+                    "url": "https://github.com/owner/repo/pull/42#discussion_r4"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_fixture5",
+              "isResolved": false,
+              "isOutdated": false,
+              "path": "RECIPE.md",
+              "comments": {
+                "nodes": [
+                  {
+                    "body": "Documente le bouton.",
+                    "url": "https://github.com/owner/repo/pull/42#discussion_r5"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

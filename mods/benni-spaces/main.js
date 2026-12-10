@@ -8,6 +8,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates, layoutOptions, settings } from "herdr";
 import { machineKey } from "./machine-files.js";
 import { forgeOf, checksSummary } from "./forge.js";
+import { problemsOf, toAnnounce, forgetSolved, handOver, unhandedProblems, problemLine, handedLabel, notificationsOf, confierMessage } from "./pr-problems.js";
 import { DEFAULT_WORKSPACE, readWorkspaces, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
 // The layout's update check, repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
@@ -212,6 +213,8 @@ const CI_LOG_LINES_PER_RUN = 80;
 const CLEAN_CONFIRM_MS = 4000;
 // hc send pauses about a second before pasting; longer means it holds for a draft typed in the session.
 const DRAFT_HOLD_HINT_MS = 2000;
+// pr.notified is written when its keys change, and at least this often while problems stay seen.
+const NOTIFIED_SAVE_INTERVAL = 6 * 3600000;
 const SPACE_CLOSE_WAIT = 10000;
 const ICONS = "mods/gh-issues/icons";
 
@@ -369,7 +372,11 @@ export default class Spaces extends View {
     this.forges = {}; // [machine, main checkout] -> its tracker (GitHub or Azure DevOps), as a promise
     this.sessionGit = {}; // [machine, folder] of a working session -> { name, branch, linked, at }
     this.pullRequests = {}; // pullRequestKey() -> { pr: the branch's PR or null, tracker, at, loading }
-    this.lifecycle = {}; // pullRequestKey() -> { busy: the running step's label, error, sentForHead, confirmCleanUntil }
+    this.lifecycle = {}; // pullRequestKey() -> { busy: the running step's label, error, sentForHead, confirmCleanUntil, handed }
+    // localStorage pr.notified: { "<pullRequestKey>|<problem key>": last seen } of the PR problems already announced.
+    try { this.notifiedProblems = JSON.parse(localStorage.getItem("pr.notified") ?? "{}"); } catch { this.notifiedProblems = {}; }
+    if (!this.notifiedProblems || typeof this.notifiedProblems !== "object" || Array.isArray(this.notifiedProblems)) this.notifiedProblems = {};
+    this.notifiedProblemsSavedAt = 0;
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -1000,6 +1007,8 @@ export default class Spaces extends View {
       const pr = found ? { ...found, tracker: forge.name } : null;
       this.pullRequests[prKey] = { ...before, pr, tracker: forge.name, answered: true, at: Date.now(), loading: false };
       if (before?.at && a) this.announcePullRequestChange(before.pr, pr, a);
+      if (pr && this.lifecycle[prKey]?.handed) this.lifecycle[prKey].handed = forgetSolved(prKey, pr, this.lifecycle[prKey].handed);
+      if (pr && a) this.announceProblems(prKey, pr, a);
     } catch {
       this.pullRequests[prKey] = { ...before, at: Date.now(), loading: false };
     }
@@ -1015,6 +1024,21 @@ export default class Spaces extends View {
     } else if (pr.state === "OPEN" && checksOutcome(pr) === "failure" && checksOutcome(was) !== "failure") {
       notify({ title: `CI en échec sur #${pr.number}`, body: `${pr.title}\n« Corriger la CI » sur la carte l'envoie à l'agent.`, level: "error", action: focus });
     }
+  }
+
+  // A conflict or a review thread seen for the first time, even at the first read after a restart: once each.
+  // Without an agent to focus (a read right after opening the PR), nothing is marked, so the next read tells it.
+  announceProblems(prKey, pr, a) {
+    const now = Date.now();
+    const { fresh, notified } = toAnnounce(prKey, pr, this.notifiedProblems, now);
+    const keysChanged = Object.keys(notified).join("\n") !== Object.keys(this.notifiedProblems).join("\n");
+    this.notifiedProblems = notified;
+    if (keysChanged || now - this.notifiedProblemsSavedAt > NOTIFIED_SAVE_INTERVAL) {
+      localStorage.setItem("pr.notified", JSON.stringify(notified));
+      this.notifiedProblemsSavedAt = now;
+    }
+    const focus = { name: "pane.focus", args: { pane: a.pane } };
+    for (const toast of notificationsOf(pr, fresh)) notify({ ...toast, action: focus });
   }
 
   setLifecycle(prKey, change, cx) {
@@ -1107,6 +1131,22 @@ export default class Spaces extends View {
     }, cx);
   }
 
+  // One message for everything that blocks the PR: conflict, review threads, and the failing CI with its logs.
+  confierProblems(prKey, a, pr, cx) {
+    const [machine, main] = JSON.parse(prKey);
+    this.runLifecycleStep(prKey, "Envoi…", async (cx) => {
+      const failed = pr.state === "OPEN" && checksOutcome(pr) === "failure" ? failedChecksOf(pr) : [];
+      let ci = null;
+      if (failed.length) {
+        const forge = await this.forgeFor(machine, main);
+        ci = { failedChecks: failed, logs: await forge.readFailedCheckLogs(failed, CI_LOG_LINES_PER_RUN).catch(() => []) };
+      }
+      await this.sendToAgent(prKey, a, confierMessage(pr, problemsOf(pr), ci), cx);
+      const handed = handOver(prKey, pr, this.lifecycle[prKey]?.handed ?? {}, Date.now());
+      this.setLifecycle(prKey, ci ? { handed, sentForHead: pr.headRefOid } : { handed }, cx);
+    }, cx);
+  }
+
   // Once merged: closes the spaces on the worktree, removes it, then deletes the local branch.
   // Refuses a worktree with uncommitted changes; keeps a branch holding commits the PR didn't merge.
   cleanUpMerged(prKey, session, pr, cx) {
@@ -1184,6 +1224,7 @@ export default class Spaces extends View {
     const pr = place.prKey ? this.pullRequests[place.prKey]?.pr ?? null : null;
     const lifecycle = place.key ? this.lifecycle[stepKey(place)] : null;
     const nextStep = this.nextStepButton(a, place, pr, ticket, t, detailIndent);
+    const problems = problemLine(pr, problemsOf(pr));
     const urgent = a.status === "blocked";
     return v_flex()
       .id(`card-${a.address}`)
@@ -1215,6 +1256,9 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); openUrl(ticket.url, cx); })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(ticket?.title ?? ""))))
       .when(Boolean(pr), (el) => el.child(this.pullRequestLine(a, pr, t, detailIndent)))
+      .when(Boolean(problems), (el) => el.child(this.problemLine(a, pr, problems, t, detailIndent)))
+      .when(Boolean(problems) && a.status === "working" && unhandedProblems(place.prKey, pr, lifecycle?.handed ?? {}).length > 0,
+        (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.dim).child("À confier quand l'agent aura fini.")))
       .when(Boolean(nextStep), (el) => el.child(nextStep))
       .when(Boolean(lifecycle?.error), (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.ansi1).child(lifecycle.error)))
       .child(h_flex().pl(detailIndent).gap(5).items_center().text_size(11).text_color(t.dim)
@@ -1238,6 +1282,18 @@ export default class Spaces extends View {
         ? div().flex_none().text_color(t.working).frames(["◐", "◓", "◑", "◒"], 160)
         : div().flex_none().text_color(t[checks.tone]).child(checks.glyph)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([look.label, checks?.label].filter(Boolean).join(" · ")));
+  }
+
+  // "⚠ conflit avec main · 3 commentaires": a click on the comments opens the PR.
+  problemLine(a, pr, line, t, detailIndent) {
+    return h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
+      .child(div().flex_none().text_size(12).text_color(t[line.tone]).child("⚠"))
+      .when(Boolean(line.conflict), (el) => el.child(div().flex_initial().min_w(0).truncate().text_color(t.ansi1).child(line.conflict)))
+      .when(Boolean(line.conflict && line.comments), (el) => el.child(div().flex_none().text_color(t.dim).child("·")))
+      .when(Boolean(line.comments), (el) => el.child(div().id(`card-pr-comments-${a.address}`).flex_none().text_color(t.ansi3)
+        .cursor_pointer().hover((s) => s.underline()).tooltip(`Commentaires non traités sur la PR #${pr.number}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); })
+        .child(line.comments)));
   }
 
   // What comes next for a session at rest: open its PR, hand it the failing CI, or clean up once merged.
@@ -1271,6 +1327,16 @@ export default class Spaces extends View {
     if (!pr && sg?.commitsAhead > 0) {
       return button("open-pr", "Ouvrir la PR", t.accent, `Pousse ${sg.branch} et ouvre sa PR${!session.issue ? "" : known.tracker === "Azure DevOps" ? `, liée au work item #${session.issue}` : ` (Closes #${session.issue})`}`,
         (cx) => this.openPullRequest(prKey, session, ticket, cx));
+    }
+    const problems = problemsOf(pr);
+    const ciToHand = pr?.state === "OPEN" && checksOutcome(pr) === "failure" && lifecycle.sentForHead !== pr.headRefOid;
+    if (problems.length) {
+      if (unhandedProblems(prKey, pr, lifecycle.handed ?? {}).length > 0) {
+        const tint = ciToHand || problems.some((p) => p.kind === "conflict") ? t.ansi1 : t.ansi3;
+        return button("confier", "Confier à l'agent", tint, `Écrit dans la session de l'agent ce qui bloque la PR #${pr.number}${ciToHand ? ", CI comprise" : ""}`,
+          (cx) => this.confierProblems(prKey, a, pr, cx));
+      }
+      if (!ciToHand) return h_flex().pl(detailIndent).text_size(11).text_color(t.dim).child(handedLabel(problems));
     }
     if (pr?.state === "OPEN" && checksOutcome(pr) === "failure") {
       if (lifecycle.sentForHead === pr.headRefOid) return h_flex().pl(detailIndent).text_size(11).text_color(t.dim).child("Logs de CI envoyés à l'agent");

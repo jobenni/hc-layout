@@ -1,4 +1,8 @@
+// Repeated verbatim in gh-issues and benni-spaces (Herdr refuses imports between mods): change both
+// together, with the other forge files (forge.js, git.js, github.js, azure-devops.js, forge-shapes.js).
+
 import { exec } from "herdr";
+import { adoMergeState, adoThreads } from "./forge-shapes.js";
 
 const API = "api-version=7.1";
 const ADO_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
@@ -160,12 +164,23 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
 
   const pullRequestUrl = (id) => `${projectUrl}/_git/${segment(repo)}/pullrequest/${id}`;
 
-  async function readPullRequestOf(branch) {
+  async function readThreads(pr) {
+    const json = await request(`${repoApi}/pullRequests/${pr.pullRequestId}/threads?${API}`);
+    return adoThreads(json, pullRequestUrl(pr.pullRequestId));
+  }
+
+  // threads: the open review threads of an OPEN PR when asked for, null when not read or unreadable.
+  async function readPullRequestOf(branch, { withThreads = false } = {}) {
     const sourceRef = encodeURIComponent(`refs/heads/${branch}`);
     const json = await request(`${repoApi}/pullrequests?searchCriteria.sourceRefName=${sourceRef}&searchCriteria.status=all&$top=10&${API}`);
     const pr = json.value.find((p) => p.status === "active") ?? json.value[0];
     if (!pr) return null;
     const state = PR_STATE[pr.status] ?? "OPEN";
+    const isOpen = state === "OPEN";
+    const [checks, threads] = await Promise.all([
+      isOpen ? readChecks(pr).catch(() => []) : [],
+      isOpen && withThreads ? readThreads(pr).catch(() => null) : null,
+    ]);
     return {
       number: pr.pullRequestId,
       title: pr.title,
@@ -174,7 +189,10 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
       headRefOid: pr.lastMergeSourceCommit?.commitId ?? null,
       state,
       isDraft: Boolean(pr.isDraft),
-      checks: state === "OPEN" ? await readChecks(pr).catch(() => []) : [],
+      checks,
+      baseRefName: pr.targetRefName?.replace(/^refs\/heads\//, "") ?? null,
+      mergeState: adoMergeState(pr.mergeStatus),
+      threads,
     };
   }
 
@@ -195,7 +213,7 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
 
   return {
     name: "Azure DevOps",
-    readPullRequest: readPullRequestOf,
+    readPullRequest: (branch) => readPullRequestOf(branch, { withThreads: true }),
     hasSingleAssignee: true,
     workPrompt: (issue) => `Traite le work item Azure DevOps ${issue.url}`,
 

@@ -1,8 +1,14 @@
+// Repeated verbatim in gh-issues and benni-spaces (Herdr refuses imports between mods): change both
+// together, with the other forge files (forge.js, git.js, github.js, azure-devops.js, forge-shapes.js).
+
 import { exec } from "herdr";
+import { githubMergeState, githubThreads } from "./forge-shapes.js";
 
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 const PENDING_STATES = new Set(["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"]);
-const PR_FIELDS = "number,title,url,headRefName,headRefOid,state,isDraft,statusCheckRollup";
+const PR_FIELDS = "number,title,url,headRefName,headRefOid,state,isDraft,statusCheckRollup,mergeable,mergeStateStatus,baseRefName";
+// gh pr list --json has no review threads; GraphQL does. {owner} and {repo} are filled by gh from the folder's repo.
+const REVIEW_THREADS_QUERY = "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved isOutdated path comments(first: 1) { nodes { body url } } } } } } }";
 
 // The GitHub account comes from the folder's mise env (GH_TOKEN), which only a shell
 // that activated mise has; without it gh answers as the account hosts.yml marks active.
@@ -37,16 +43,23 @@ const ciLogText = (line) => line.split("\t").slice(2).join("\t").replace(/^\d{4}
 const actionsRunIds = (checks) => [...new Set(checks.map((c) => /\/actions\/runs\/(\d+)/.exec(c.url ?? "")?.[1]).filter(Boolean))];
 
 export function gitHubForge(repoPath, on) {
-  async function readPullRequestOf(branch) {
+  async function readReviewThreads(number) {
+    const args = ["api", "graphql", "-f", `query=${REVIEW_THREADS_QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${number}`];
+    return githubThreads(JSON.parse(await runGh(args, repoPath, on)));
+  }
+
+  // threads: the unresolved review threads of an OPEN PR when asked for, null when not read or unreadable.
+  async function readPullRequestOf(branch, { withThreads = false } = {}) {
     const pr = JSON.parse(await runGh(["pr", "list", "--state", "all", "--head", branch, "--limit", "1", "--json", PR_FIELDS], repoPath, on))[0];
     if (!pr) return null;
-    const { statusCheckRollup, ...rest } = pr;
-    return { ...rest, checks: checkSteps(statusCheckRollup) };
+    const { statusCheckRollup, mergeable, mergeStateStatus, ...rest } = pr;
+    const threads = withThreads && pr.state === "OPEN" ? await readReviewThreads(pr.number).catch(() => null) : null;
+    return { ...rest, mergeState: githubMergeState(mergeable, mergeStateStatus), checks: checkSteps(statusCheckRollup), threads };
   }
 
   return {
     name: "GitHub",
-    readPullRequest: readPullRequestOf,
+    readPullRequest: (branch) => readPullRequestOf(branch, { withThreads: true }),
     hasSingleAssignee: false,
     workPrompt: (issue) => `Traite l'issue ${issue.url}`,
 

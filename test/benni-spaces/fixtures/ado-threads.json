@@ -1,0 +1,420 @@
+{
+  "value": [
+    {
+      "pullRequestThreadContext": null,
+      "id": 1001,
+      "publishedDate": "2026-11-30T14:52:56.97Z",
+      "lastUpdatedDate": "2026-11-30T14:52:56.97Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Le système a mis à jour la PR.",
+          "publishedDate": "2026-11-30T14:52:56.97Z",
+          "lastUpdatedDate": "2026-11-30T14:52:56.97Z",
+          "lastContentUpdatedDate": "2026-11-30T14:52:56.97Z",
+          "commentType": "system",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "threadContext": null,
+      "properties": {
+        "CodeReviewThreadType": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1001"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": {
+        "iterationContext": {
+          "firstComparingIteration": 1,
+          "secondComparingIteration": 1
+        },
+        "changeTrackingId": 8
+      },
+      "id": 1002,
+      "publishedDate": "2026-11-30T14:25:10.75Z",
+      "lastUpdatedDate": "2026-11-30T15:08:39.803Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Le séparateur doit suivre la locale.\nVoir la note.",
+          "publishedDate": "2026-11-30T14:25:10.75Z",
+          "lastUpdatedDate": "2026-11-30T14:25:10.75Z",
+          "lastContentUpdatedDate": "2026-11-30T14:25:10.75Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        },
+        {
+          "id": 2,
+          "parentCommentId": 1,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Réponse.",
+          "publishedDate": "2026-11-30T15:08:39.803Z",
+          "lastUpdatedDate": "2026-11-30T15:08:39.803Z",
+          "lastContentUpdatedDate": "2026-11-30T15:08:39.803Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "active",
+      "threadContext": {
+        "filePath": "/src/export.ts",
+        "rightFileStart": {
+          "line": 66,
+          "offset": 1
+        },
+        "rightFileEnd": {
+          "line": 68,
+          "offset": 59
+        }
+      },
+      "properties": {
+        "Microsoft.TeamFoundation.Discussion.UniqueID": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1002"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": {
+        "iterationContext": {
+          "firstComparingIteration": 1,
+          "secondComparingIteration": 1
+        }
+      },
+      "id": 1003,
+      "publishedDate": "2026-12-07T17:34:09.493Z",
+      "lastUpdatedDate": "2026-12-08T11:55:01.413Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "publishedDate": "2026-12-07T17:34:09.493Z",
+          "lastUpdatedDate": "2026-12-08T11:55:01.413Z",
+          "lastContentUpdatedDate": "2026-12-08T11:55:01.413Z",
+          "isDeleted": true,
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "active",
+      "threadContext": {
+        "filePath": "/src/gone.ts",
+        "rightFileStart": {
+          "line": 38,
+          "offset": 5
+        },
+        "rightFileEnd": {
+          "line": 38,
+          "offset": 7
+        }
+      },
+      "properties": {
+        "Microsoft.TeamFoundation.Discussion.UniqueID": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": true,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1003"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": null,
+      "id": 1004,
+      "publishedDate": "2026-12-08T20:20:35.703Z",
+      "lastUpdatedDate": "2026-12-09T13:02:08.173Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Ajoute un test pour le cas vide.",
+          "publishedDate": "2026-12-08T20:20:35.703Z",
+          "lastUpdatedDate": "2026-12-08T20:20:35.703Z",
+          "lastContentUpdatedDate": "2026-12-08T20:20:35.703Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        },
+        {
+          "id": 2,
+          "parentCommentId": 1,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Réponse.",
+          "publishedDate": "2026-12-09T13:02:08.173Z",
+          "lastUpdatedDate": "2026-12-09T13:02:08.173Z",
+          "lastContentUpdatedDate": "2026-12-09T13:02:08.173Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "active",
+      "threadContext": null,
+      "properties": {},
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1004"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": null,
+      "id": 1005,
+      "publishedDate": "2026-12-08T16:04:14.607Z",
+      "lastUpdatedDate": "2026-12-09T13:01:51.81Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Corrigé.",
+          "publishedDate": "2026-12-08T16:04:14.607Z",
+          "lastUpdatedDate": "2026-12-08T16:04:14.607Z",
+          "lastContentUpdatedDate": "2026-12-08T16:04:14.607Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        },
+        {
+          "id": 2,
+          "parentCommentId": 1,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Réponse.",
+          "publishedDate": "2026-12-08T16:06:17.883Z",
+          "lastUpdatedDate": "2026-12-08T16:06:17.883Z",
+          "lastContentUpdatedDate": "2026-12-08T16:06:17.883Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "fixed",
+      "threadContext": null,
+      "properties": {
+        "Microsoft.TeamFoundation.Discussion.SupportsMarkdown": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1005"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": null,
+      "id": 1006,
+      "publishedDate": "2026-12-08T20:28:32.847Z",
+      "lastUpdatedDate": "2026-12-08T20:28:32.847Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Hors sujet.",
+          "publishedDate": "2026-12-08T20:28:32.847Z",
+          "lastUpdatedDate": "2026-12-08T20:28:32.847Z",
+          "lastContentUpdatedDate": "2026-12-08T20:28:32.847Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "closed",
+      "threadContext": null,
+      "properties": {},
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1006"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": {
+        "iterationContext": {
+          "firstComparingIteration": 1,
+          "secondComparingIteration": 1
+        }
+      },
+      "id": 1007,
+      "publishedDate": "2026-12-05T10:33:19.5Z",
+      "lastUpdatedDate": "2026-12-05T16:06:15.63Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "publishedDate": "2026-12-05T10:33:19.5Z",
+          "lastUpdatedDate": "2026-12-05T16:06:15.63Z",
+          "lastContentUpdatedDate": "2026-12-05T16:06:15.63Z",
+          "isDeleted": true,
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "wontFix",
+      "threadContext": {
+        "filePath": "/src/keep.ts",
+        "rightFileStart": {
+          "line": 53,
+          "offset": 11
+        },
+        "rightFileEnd": {
+          "line": 53,
+          "offset": 33
+        }
+      },
+      "properties": {
+        "Microsoft.TeamFoundation.Discussion.UniqueID": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": true,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1007"
+        }
+      }
+    },
+    {
+      "pullRequestThreadContext": {
+        "iterationContext": {
+          "firstComparingIteration": 1,
+          "secondComparingIteration": 1
+        },
+        "changeTrackingId": 8
+      },
+      "id": 1099,
+      "publishedDate": "2026-11-30T14:25:10.75Z",
+      "lastUpdatedDate": "2026-11-30T15:08:39.803Z",
+      "comments": [
+        {
+          "id": 1,
+          "parentCommentId": 0,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "En attente de précision.",
+          "publishedDate": "2026-11-30T14:25:10.75Z",
+          "lastUpdatedDate": "2026-11-30T14:25:10.75Z",
+          "lastContentUpdatedDate": "2026-11-30T14:25:10.75Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        },
+        {
+          "id": 2,
+          "parentCommentId": 1,
+          "author": {
+            "displayName": "Reviewer",
+            "id": "00000000-0000-0000-0000-000000000003"
+          },
+          "content": "Réponse.",
+          "publishedDate": "2026-11-30T15:08:39.803Z",
+          "lastUpdatedDate": "2026-11-30T15:08:39.803Z",
+          "lastContentUpdatedDate": "2026-11-30T15:08:39.803Z",
+          "commentType": "text",
+          "usersLiked": [],
+          "_links": {}
+        }
+      ],
+      "status": "pending",
+      "threadContext": {
+        "filePath": "/src/pending.ts",
+        "rightFileStart": {
+          "line": 66,
+          "offset": 1
+        },
+        "rightFileEnd": {
+          "line": 68,
+          "offset": 59
+        }
+      },
+      "properties": {
+        "Microsoft.TeamFoundation.Discussion.UniqueID": {
+          "$type": "System.String",
+          "$value": "x"
+        }
+      },
+      "identities": null,
+      "isDeleted": false,
+      "_links": {
+        "self": {
+          "href": "https://dev.azure.com/org/_apis/git/repositories/00000000-0000-0000-0000-000000000001/pullRequests/42/threads/1002"
+        }
+      }
+    }
+  ],
+  "count": 8
+}
