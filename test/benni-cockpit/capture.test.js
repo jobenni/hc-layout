@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   audioDevicesOf, captureDevice, recordingConfigOf, captureRunArgs, transcribeRunArgs, runAddressOf, terminalOutcomeOf, failureLineOf,
+  keptAtRestart, forgetCommands,
 } from "../../mods/benni-cockpit/capture.js";
 
 // `ffmpeg -hide_banner -f avfoundation -list_devices true -i ""` on Johan's Mac mini (ffmpeg 9.1,
@@ -65,4 +66,16 @@ test("a program's failure is told by its first error line, else its last line", 
   assert.equal(failureLineOf("loading model\nwhisper_init: failed to open model\n\n"), "whisper_init: failed to open model");
   assert.equal(failureLineOf("a\nb\n"), "b");
   assert.equal(failureLineOf(""), "");
+});
+
+test("at a restart a terminal hc can't read is kept, so a capture that still runs is never dropped untracked", () => {
+  assert.equal(keptAtRestart(null), true);
+  assert.equal(keptAtRestart(terminalOutcomeOf('{"address":"t9","state":"live"}')), true);
+  assert.equal(keptAtRestart(terminalOutcomeOf('{"address":"t9","state":"finished","exit_code":0}')), false);
+});
+
+test("a finished terminal is only removed; one whose state is unknown is killed first, so ffmpeg never records on unseen", () => {
+  assert.deepEqual(forgetCommands("t9", terminalOutcomeOf('{"address":"t9","state":"finished","exit_code":1}')), [["rm", "t9"]]);
+  assert.deepEqual(forgetCommands("t9", null), [["kill", "t9"], ["rm", "t9"]]);
+  assert.deepEqual(forgetCommands("t9", { live: true, exitCode: null, reason: null }), [["kill", "t9"], ["rm", "t9"]]);
 });

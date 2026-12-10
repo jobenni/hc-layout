@@ -103,6 +103,19 @@ export function terminalOutcomeOf(stdout) {
   return { live: terminal.state === "live", exitCode: terminal.exit_code ?? null, reason: terminal.reason ?? null };
 }
 
+/** Whether a chain keeps its terminal when the worker starts: live, or unreadable (null) for now, then watched. */
+export const keptAtRestart = (outcome) => !outcome || outcome.live;
+
+/**
+ * The hc commands that let go of a chain's terminal, from its last `outcome` (null: unknown): a
+ * finished one is only removed (`hc rm` removes nothing else); any other is killed first, so a
+ * capture hc could not read never goes on recording with no chain to stop it.
+ */
+export function forgetCommands(address, outcome) {
+  if (outcome && !outcome.live) return [["rm", address]];
+  return [["kill", address], ["rm", address]];
+}
+
 /** The line that tells why a program failed: its first error line, else its last line. */
 export function failureLineOf(output) {
   const lines = String(output ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);

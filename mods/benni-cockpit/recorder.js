@@ -10,7 +10,7 @@ import { agendaPrompt, parseAgenda, parisDay, agendaAfterRestart, AGENDA_TOOLS }
 import { claudePrintCommand, printedResult } from "./claude-print.js";
 import {
   recordingConfigOf, audioDevicesOf, captureDevice, LIST_DEVICES_ARGS, captureRunArgs, transcribeRunArgs, runAddressOf,
-  terminalOutcomeOf, failureLineOf,
+  terminalOutcomeOf, failureLineOf, keptAtRestart, forgetCommands,
 } from "./capture.js";
 import { consigneOf, fichePrompt, ficheText, writePrompt, parseWriteResult, WRITE_TOOLS, COCKPIT_ARTIFACT } from "./fiche.js";
 import {
@@ -67,7 +67,11 @@ async function terminalOutput(address) {
   return read?.code === 0 ? read.stdout : "";
 }
 
-const forgetTerminal = (address) => (address ? hc(["rm", address]).catch(() => null) : null);
+/** Lets go of a chain's terminal (forgetCommands): only removed when `outcome` says it finished, else killed first. */
+async function forgetTerminal(address, outcome) {
+  if (!address) return;
+  for (const args of forgetCommands(address, outcome)) await hc(args).catch(() => null);
+}
 
 /** Whether the terminal still runs after up to `seconds` one-second looks. */
 async function stillLiveAfter(address, seconds) {
@@ -135,8 +139,9 @@ export class Recorder {
   }
 
   /**
-   * At the worker's start: captures and transcriptions whose hc terminal still lives go on, the
-   * others resume (recording.js afterRestart), and folders no chain owns are listed.
+   * At the worker's start: captures and transcriptions whose hc terminal still lives, or can't be
+   * read yet (watch() then decides), go on, the others resume (recording.js afterRestart), and
+   * folders no chain owns are listed.
    */
   async startUp() {
     if (this.started) return;
@@ -146,8 +151,9 @@ export class Recorder {
     const live = new Set();
     for (const chain of this.chains) {
       if (!chain.terminal) continue;
-      if ((await terminalOutcome(chain.terminal))?.live) live.add(chain.terminal);
-      else await forgetTerminal(chain.terminal);
+      const outcome = await terminalOutcome(chain.terminal);
+      if (keptAtRestart(outcome)) live.add(chain.terminal);
+      else await forgetTerminal(chain.terminal, outcome);
     }
     this.chains = afterRestart(this.chains, live);
     try {
@@ -261,7 +267,7 @@ export class Recorder {
       await hc(["keys", address, "q"]).catch(() => null);
       if (await stillLiveAfter(address, STOP_GRACE_S)) await hc(["kill", address]).catch(() => null);
     }
-    await forgetTerminal(address);
+    await forgetTerminal(address, await terminalOutcome(address));
   }
 
   /** Abandonner: the chain and all its files go, whatever step it was at (not during a write). */
@@ -271,10 +277,7 @@ export class Recorder {
     this.chains = abandon(this.chains, chainId);
     this.stopping.add(chainId);
     try {
-      if (chain.terminal) {
-        await hc(["kill", chain.terminal]).catch(() => null);
-        await forgetTerminal(chain.terminal);
-      }
+      await forgetTerminal(chain.terminal, null);
       await deleteChainFiles(shellFiles, recordingsRoot(), chainId);
     } finally {
       this.stopping.delete(chainId);
@@ -358,7 +361,7 @@ export class Recorder {
     }
   }
 
-  /** The chain's terminal as hc sees it; after UNREADABLE_LOOKS failed looks it counts as gone. */
+  /** The chain's terminal as hc sees it; after UNREADABLE_LOOKS failed looks it counts as gone, its state unknown. */
   async lookAt(chain) {
     const outcome = await terminalOutcome(chain.terminal);
     if (outcome) {
@@ -369,13 +372,13 @@ export class Recorder {
     this.unreadableLooks.set(chain.id, looks);
     if (looks < UNREADABLE_LOOKS) return null;
     this.unreadableLooks.delete(chain.id);
-    return { live: false, exitCode: null, reason: "gone" };
+    return { live: false, exitCode: null, reason: "gone", unreadable: true };
   }
 
   async watchCapture(chain, outcome) {
     if (outcome.live || this.stopping.has(chain.id) || this.chain(chain.id)?.state !== "recording") return;
     const reason = failureLineOf(await terminalOutput(chain.terminal)) || (outcome.exitCode === null ? "le terminal de l'enregistrement a disparu" : `ffmpeg s'est arrêté (code ${outcome.exitCode})`);
-    await forgetTerminal(chain.terminal);
+    await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome);
     if (Date.now() - chain.startedAt < START_FAILURE_MS) {
       this.change((chains) => abandon(chains, chain.id));
       await deleteChainFiles(shellFiles, recordingsRoot(), chain.id).catch(() => {});
@@ -390,7 +393,7 @@ export class Recorder {
     const root = recordingsRoot();
     const transcript = outcome.exitCode === 0 ? await readTextFile(chainFile(root, chain.id, CHAIN_FILES.transcript)).catch(() => null) : null;
     if (transcript?.trim()) {
-      await forgetTerminal(chain.terminal);
+      await forgetTerminal(chain.terminal, outcome);
       try {
         await deleteAudio(shellFiles, root, chain.id);
       } catch (error) {
@@ -405,7 +408,7 @@ export class Recorder {
     const reason = outcome.exitCode === 0 ? "transcript vide"
       : outcome.exitCode === null ? "le terminal de la transcription a disparu"
       : `whisper-cli a échoué (code ${outcome.exitCode})`;
-    await forgetTerminal(chain.terminal);
+    await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome);
     this.change((chains) => transcriptionFailed(chains, chain.id, reason));
     this.toast("transcription-failed", chain.id);
     this.pump();
