@@ -1,12 +1,14 @@
 // The layout's own settings, opened as a dialog from the tab bar's gear.
-// Sections on the left: Workspaces (groups of spaces above the Spaces list), WSL and Mise à jour.
+// Sections on the left: Workspaces (groups of spaces above the Spaces list), Projets (what « + Claude »
+// offers, see projects-editor.js), WSL and Mise à jour.
 // Workspaces live in each machine's benni/workspaces.json (see workspaces-store.js), which benni-spaces
 // draws from its cache; a space with no workspace (or a deleted one's) is in the default one.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, run, readTextFile, writeTextFile, appHome, checking, notify, window } from "herdr";
+import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, hc, run, readTextFile, writeTextFile, appHome, checking, notify, window, pickFolder } from "herdr";
 import { machineOfKey } from "./machine-files.js";
+import { PROJECTS_FILE, parseProjectsFile, listedProjects, draftOf, draftProblem, saveDraft, removeProject, projectsText, repoSummary } from "./projects-editor.js";
 import { DEFAULT_WORKSPACE, WORKSPACES_CACHE_KEY, readWorkspaces, workspacesState, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
 // The layout's update check, repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
@@ -57,8 +59,11 @@ function wslSetupCommand(config) {
 
 // benni-spaces names the machine whose workspace tab was right-clicked here.
 const SETTINGS_MACHINE_KEY = "benni.settings.machine";
+// benni-cockpit's launch dialog names the section to open on (« Ouvrir les Réglages »: projects).
+const SETTINGS_SECTION_KEY = "benni.settings.section";
 const SECTIONS = [
   { id: "workspaces", label: "Workspaces", icon: "mods/workspace-chrome/layers.svg" },
+  { id: "projects", label: "Projets", icon: "mods/workspace-chrome/folder.svg" },
   { id: "wsl", label: "WSL", icon: "mods/workspace-chrome/terminal.svg" },
   { id: "update", label: "Mise à jour", icon: "mods/git-graph/icons/refresh.svg" },
 ];
@@ -122,19 +127,34 @@ export default class Settings extends View {
     this.addInput.on("submit", (_e, cx) => this.addWorkspace(cx));
     this.renameInput = InputState.new({});
     this.renameInput.on("submit", (_e, cx) => this.finishRename(cx));
+    const asked = SECTIONS.find((s) => s.id === shared(SETTINGS_SECTION_KEY));
+    if (asked) this.section = asked.id;
+    if (!checking()) setShared(SETTINGS_SECTION_KEY, null);
     this.update = { phase: "checking", branch: chosenBranch(), installed: null, latest: null, error: "" };
     this.machine = machineOfKey(shared(SETTINGS_MACHINE_KEY) ?? ""); // whose workspaces the section edits: null is this computer
     setShared(SETTINGS_MACHINE_KEY, null);
     this.machineList = []; // hc machine ls, without temporary machines
     this.saveError = "";
     this.wslConfig = { machine: "wsl" }; // benni/wsl.json, written by setup-wsl.ps1
+    this.projects = { state: "loading", text: null, json: null, error: "" }; // this computer's benni/projects.json
+    this.projectForm = null; // { draft, inputs: { name, subfolder, branchPrefix, baseRef, repo: { key: InputState } }, error, saving }
+    this.deletingProject = null; // project id waiting for its confirmation
     this.handle.focus();
-    if (checking()) return;
+    if (checking()) {
+      this.projects = { state: "ready", text: null, json: { version: 1, projects: [{ id: "hc-layout", name: "hc-layout", repo: { "": "/Users/johan/Code/hc-layout" } }] }, error: "" };
+      return;
+    }
+    this.readProjectsFile(cx);
     this.reloadWorkspaces(cx);
     this.listMachines(cx);
     this.readWslConfig(cx);
     this.checkForUpdate(cx);
     this.resumeRunningInstall(cx);
+  }
+
+  // Herdr's last word to the closing dialog: the form's fields are freed.
+  async close() {
+    this.closeProjectForm();
   }
 
   // After the install reloads this mod, the new dialog picks up where the old one was.
@@ -350,13 +370,122 @@ export default class Settings extends View {
     });
   }
 
+  async readProjectsFile(cx) {
+    try {
+      const text = await readTextFile(`${appHome()}/${PROJECTS_FILE}`);
+      this.projects = { state: "ready", text, json: parseProjectsFile(text), error: "" };
+    } catch (error) {
+      this.projects = { state: "invalid", text: null, json: null, error: String(error?.message ?? error) };
+    }
+    cx?.notify();
+  }
+
+  // The repo inputs: this computer, then each machine hc knows, then any other the project names.
+  openProjectForm(entry, cx) {
+    this.closeProjectForm();
+    const draft = draftOf(entry);
+    const input = (value, placeholder) => {
+      const state = InputState.new({ placeholder });
+      state.set_value(value);
+      state.on("submit", (_e, cx) => this.saveProjectForm(cx));
+      return state;
+    };
+    const keys = [...new Set(["", ...this.machineList.map((m) => m.name), ...Object.keys(draft.repo)])];
+    this.projectForm = {
+      draft,
+      inputs: {
+        name: input(draft.name, "Nom (ex. hc-layout)"),
+        subfolder: input(draft.subfolder, "Racine du dépôt"),
+        branchPrefix: input(draft.branchPrefix, "Aucun (ex. jb/)"),
+        baseRef: input(draft.baseRef, "origin/HEAD"),
+        repo: Object.fromEntries(keys.map((key) => [key, input(draft.repo[key] ?? "", key ? `Dossier sur ${key}` : "Dossier du dépôt")])),
+      },
+      error: "",
+      saving: false,
+    };
+    this.deletingProject = null;
+    this.projectForm.inputs.name.focus();
+    cx.notify();
+  }
+
+  closeProjectForm() {
+    const inputs = this.projectForm?.inputs;
+    if (!inputs) return;
+    for (const state of [inputs.name, inputs.subfolder, inputs.branchPrefix, inputs.baseRef, ...Object.values(inputs.repo)]) state.release();
+    this.projectForm = null;
+    this.handle.focus();
+  }
+
+  formDraft() {
+    const { draft, inputs } = this.projectForm;
+    return {
+      ...draft,
+      name: inputs.name.value(), subfolder: inputs.subfolder.value(), branchPrefix: inputs.branchPrefix.value(), baseRef: inputs.baseRef.value(),
+      repo: Object.fromEntries(Object.entries(inputs.repo).map(([key, state]) => [key, state.value()])),
+    };
+  }
+
+  // Every write reads the file again and replaces it only if nobody changed it meanwhile.
+  changeProjectsFile(change, cx, onDone) {
+    cx.spawn(async (cx) => {
+      let error = "";
+      try {
+        const path = `${appHome()}/${PROJECTS_FILE}`;
+        const text = await readTextFile(path);
+        const json = change(parseProjectsFile(text));
+        const written = projectsText(json);
+        await writeTextFile(path, written, text);
+        this.projects = { state: "ready", text: written, json, error: "" };
+      } catch (failure) {
+        error = String(failure?.message ?? failure);
+        await this.readProjectsFile();
+      }
+      onDone(error);
+      cx.notify();
+    });
+  }
+
+  saveProjectForm(cx) {
+    const form = this.projectForm;
+    if (!form || form.saving) return;
+    const draft = this.formDraft();
+    form.error = draftProblem(draft) ?? "";
+    if (form.error) return cx.notify();
+    form.saving = true;
+    this.changeProjectsFile((json) => saveDraft(json, draft), cx, (error) => {
+      if (this.projectForm !== form) return;
+      form.saving = false;
+      if (error) form.error = `Enregistrement impossible : ${error}`;
+      else this.closeProjectForm();
+    });
+    cx.notify();
+  }
+
+  deleteProject(id, cx) {
+    this.deletingProject = null;
+    this.changeProjectsFile((json) => removeProject(json, id), cx, (error) => { this.saveError = error ? `Suppression impossible : ${error}` : ""; });
+    cx.notify();
+  }
+
+  chooseRepoFolder(key, cx) {
+    const state = this.projectForm?.inputs.repo[key];
+    if (!state || checking()) return;
+    cx.spawn(async (cx) => {
+      const folder = await pickFolder({ prompt: "Choisir" }).catch(() => null);
+      if (folder && this.projectForm?.inputs.repo[key] === state) state.set_value(folder);
+      cx.notify();
+    });
+  }
+
   setEnabled(enabled, cx) {
     this.editWorkspaces((store) => { store.enabled = enabled; }, cx);
   }
 
   key(e, cx) {
     if (e.key !== "escape") return;
-    if (this.renaming) { this.renaming = null; this.handle.focus(); }
+    if (this.projectForm) this.closeProjectForm();
+    else if (this.deletingProject) this.deletingProject = null;
+    else if (this.renaming) { this.renaming = null; this.handle.focus(); }
     else if (this.deleting) this.deleting = null;
     else closeOverlay(props().overlay);
     cx.stop_propagation();
@@ -441,6 +570,79 @@ export default class Settings extends View {
         .child(Input.new(this.addInput).flex_1().h(30).px(10).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground))
         .child(this.textButton("ws-add", "Ajouter", true, t, (_e, cx) => this.addWorkspace(cx))))
       .when(Boolean(this.saveError), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.saveError)));
+  }
+
+  field(label, control, t, hint = "") {
+    return h_flex().gap(10).items_center()
+      .child(div().w(120).flex_none().text_size(12).text_color(t.muted).child(label))
+      .child(v_flex().flex_1().min_w(0).gap(2).child(control)
+        .when(Boolean(hint), (el) => el.child(div().text_size(11).text_color(t.dim).child(hint))));
+  }
+
+  textField(state, t) {
+    return Input.new(state).w_full().h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
+  }
+
+  projectFormCard(t) {
+    const { draft, inputs, error, saving } = this.projectForm;
+    const repoField = ([key, state]) => this.field(key ? `Dépôt · ${key}` : "Dépôt · cet ordinateur",
+      h_flex().gap(6).items_center().child(div().flex_1().min_w(0).child(this.textField(state, t)))
+        .when(!key, (el) => el.child(this.textButton("project-pick-folder", "Choisir…", false, t, (_e, cx) => this.chooseRepoFolder(key, cx)))), t);
+    return v_flex().gap(8).p(12).rounded(8).border_1().border_color(t.accent + "66").bg(t.surface)
+      .child(div().text_size(13).font_semibold().child(draft.id ? `Modifier « ${draft.name} »` : "Nouveau projet"))
+      .child(this.field("Nom", this.textField(inputs.name, t), t, draft.id ? `id ${draft.id} · contexte benni/context-${draft.id}.md` : "L'id et le fichier de contexte se déduisent du nom."))
+      .children(Object.entries(inputs.repo).map(repoField))
+      .child(this.field("Sous-dossier", this.textField(inputs.subfolder, t), t, "Où l'agent démarre, depuis la racine du dépôt."))
+      .child(this.field("Préfixe de branche", this.textField(inputs.branchPrefix, t), t))
+      .child(this.field("Base", this.textField(inputs.baseRef, t), t, "La branche d'où part chaque worktree."))
+      .child(this.field("Worktree par tâche", this.toggle("project-worktree", draft.worktree, t, (_e, cx) => { draft.worktree = !draft.worktree; cx.notify(); }), t,
+        draft.worktree ? "Chaque tâche a sa branche et son dossier." : "L'agent travaille dans le dépôt, sur sa branche courante."))
+      .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(error)))
+      .child(h_flex().gap(8).justify_end()
+        .child(this.textButton("project-cancel", "Annuler", false, t, (_e, cx) => { this.closeProjectForm(); cx.notify(); }))
+        .child(this.textButton("project-save", saving ? "Enregistrement…" : "Enregistrer", true, t, (_e, cx) => this.saveProjectForm(cx))));
+  }
+
+  projectRow(entry, t) {
+    const row = h_flex().id(`project-${entry.id}`).min_h(44).px(10).py(6).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.surface);
+    if (this.deletingProject === entry.id) {
+      return row.border_color(t.blocked + "66").bg(t.blocked + "12")
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(`Supprimer « ${entry.name ?? entry.id} » ? Ses tâches gardent leur id de projet.`))
+        .child(this.textButton(`project-delete-cancel-${entry.id}`, "Annuler", false, t, (_e, cx) => { this.deletingProject = null; cx.notify(); }))
+        .child(this.textButton(`project-delete-yes-${entry.id}`, "Supprimer", true, t, (_e, cx) => this.deleteProject(entry.id, cx)));
+    }
+    return row
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().truncate().text_size(13).font_medium().child(entry.name || entry.id))
+        .child(div().truncate().text_size(11.5).text_color(t.dim).child(repoSummary(entry))))
+      .child(this.iconButton(`project-edit-${entry.id}`, "✎", "Modifier", t, (_e, cx) => this.openProjectForm(entry, cx)))
+      .child(this.iconButton(`project-delete-${entry.id}`, "mods/git-graph/icons/trash.svg", "Supprimer", t,
+        (_e, cx) => { this.deletingProject = entry.id; this.closeProjectForm(); cx.notify(); }, { danger: true }));
+  }
+
+  projectsSection(t) {
+    const { state, json, error } = this.projects;
+    const intro = div().w_full().text_size(11.5).text_color(t.muted)
+      .child("Les projets que « + Claude » propose, avec le dossier du dépôt sur chaque machine. Enregistrés dans benni/projects.json de cet ordinateur.");
+    if (state === "loading") return v_flex().gap(14).child(intro).child(div().text_size(12).text_color(t.dim).child("Lecture…"));
+    if (state === "invalid") {
+      return v_flex().gap(14).child(intro)
+        .child(div().w_full().px(10).py(6).rounded(7).bg(t.blocked + "12").border_1().border_color(t.blocked + "55").text_size(11.5).text_color(t.blocked)
+          .child(`${error} Corrige le fichier à la main : les Réglages ne l'écraseront pas.`))
+        .child(h_flex().gap(8)
+          .child(this.textButton("projects-copy-path", "Copier le chemin", false, t, (_e, cx) => cx.write_to_clipboard(`${appHome()}/${PROJECTS_FILE}`)))
+          .child(this.textButton("projects-reload", "Relire", false, t, (_e, cx) => this.readProjectsFile(cx))));
+    }
+    const entries = listedProjects(json);
+    const editingId = this.projectForm?.draft.id ?? null;
+    return v_flex().gap(14)
+      .child(intro)
+      .child(v_flex().gap(6)
+        .children(entries.map((entry) => (this.projectForm && editingId === entry.id ? this.projectFormCard(t) : this.projectRow(entry, t))))
+        .when(entries.length === 0 && !this.projectForm, (el) => el.child(div().text_size(12.5).text_color(t.dim).child("Aucun projet déclaré.")))
+        .when(Boolean(this.projectForm) && !editingId, (el) => el.child(this.projectFormCard(t))))
+      .when(!this.projectForm, (el) => el.child(h_flex().child(this.textButton("project-add", "Nouveau projet", true, t, (_e, cx) => this.openProjectForm(null, cx)))))
+      .when(Boolean(this.saveError) && !this.projectForm, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.saveError)));
   }
 
   // "Cet ordinateur", then each machine: whose workspaces the section shows and edits.
@@ -558,6 +760,7 @@ export default class Settings extends View {
           .child(this.iconButton("settings-close", "mods/pane/close.svg", "Fermer (Esc)", t, () => closeOverlay(props().overlay))))
         .child(v_flex().id("settings-body").flex_1().min_h(0).px(20).pb(20).overflow_y_scrollbar()
           .when(this.section === "workspaces", (el) => el.child(this.workspacesSection(t)))
+          .when(this.section === "projects", (el) => el.child(this.projectsSection(t)))
           .when(this.section === "wsl", (el) => el.child(this.wslSection(t)))
           .when(this.section === "update", (el) => el.child(this.updateSection(t)))));
   }

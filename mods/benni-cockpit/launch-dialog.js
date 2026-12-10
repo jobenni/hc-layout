@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { theme, shared, setShared, props, closeOverlay, run, focused, spaces, panes, machines, window, appHome, checking } from "herdr";
+import { theme, shared, setShared, props, closeOverlay, openOverlay, run, focused, spaces, panes, machines, window, appHome, checking } from "herdr";
 import { machineOfKey } from "./machine-files.js";
 import { projectsCache, PROJECTS_FILE } from "./projects-store.js";
 import { repoOn } from "./projects.js";
@@ -25,6 +25,7 @@ const FOCUS_AGAIN_MS = 600;
 const LABEL_WIDTH = 64;
 const BRIEF_ROWS = 6;
 
+const SETTINGS_SECTION_KEY = "benni.settings.section";
 const placeKey = (project, machine) => `${project.id}|${repoOn(project, machine).path ?? ""}|${machine}`;
 
 const machineReady = (machineKey) => {
@@ -421,11 +422,20 @@ export class LaunchDialog {
       .child(div().text_size(13).text_color(unreadable ? t.ansi1 : t.foreground).whitespace_normal()
         .child(unreadable ? `projects.json illisible : ${entry.error}` : "Aucun projet déclaré."))
       .child(div().text_size(12).text_color(t.muted).whitespace_normal()
-        .child("Déclare tes projets dans benni/projects.json : dépôt par machine, sous-dossier, préfixe de branche, base."))
+        .child("Déclare tes projets dans Réglages › Projets : dépôt par machine, sous-dossier, préfixe de branche, base."))
       .child(div().flex_1())
       .child(h_flex().justify_end().gap(8)
         .child(textButton("launch-copy-path", "Copier le chemin", "plain", t, (cx) => cx.write_to_clipboard(path)))
-        .child(textButton("launch-none-close", "Fermer", "primary", t, () => this.closeDialog())));
+        .child(textButton("launch-none-close", "Fermer", "plain", t, () => this.closeDialog()))
+        .child(textButton("launch-open-settings", "Ouvrir les Réglages", "primary", t, () => this.openProjectSettings())));
+  }
+
+  // Réglages › Projets: benni-settings opens on the section named in shared("benni.settings.section").
+  openProjectSettings() {
+    if (checking()) return;
+    setShared(SETTINGS_SECTION_KEY, "projects");
+    this.closeDialog();
+    openOverlay({ mod: "benni-settings", kind: "dialog", width: 680, height: 460 });
   }
 
   frame(id, body, t) {
