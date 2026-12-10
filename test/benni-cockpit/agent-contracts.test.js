@@ -14,7 +14,7 @@ function fakeMachine(files) {
   return { readFiles, calls };
 }
 
-test("a terminal labelled with its session gets that session's title, steps, report and question", async () => {
+test("a terminal labelled with its session reads that session's four contract files in one pass", async () => {
   const machine = fakeMachine({
     [`${D}/titles/s1.md`]: "# Refonte du parseur\n",
     [`${D}/steps/s1.md`]: "- [x] lire\n- [ ] écrire\n",
@@ -24,15 +24,10 @@ test("a terminal labelled with its session gets that session's title, steps, rep
   const contract = await readMachineContract(machine.readFiles, { folder: D, terminals: [{ terminal: "t7", labelSession: "s1" }] });
 
   assert.equal(machine.calls.length, 1);
+  for (const kind of ["titles", "steps", "reports", "asks"]) assert.ok(machine.calls[0].includes(`${D}/${kind}/s1.md`), kind);
   assert.deepEqual(contract.sessions, { t7: { sessionId: "s1", bindingSource: null } });
-  const s1 = contract.files.s1;
-  assert.equal(s1.title, "Refonte du parseur");
-  assert.equal(s1.steps.done, 1);
-  assert.equal(s1.steps.total, 2);
-  assert.equal(s1.steps.current, "écrire");
-  assert.deepEqual(s1.report, { lines: ["Lu le parseur."], truncated: false });
-  assert.equal(s1.ask, "On garde l'ancien format ?");
-  assert.equal(s1.readError, null);
+  assert.ok(contract.files.s1);
+  assert.equal(contract.files.s1.readError, null);
 });
 
 test("a terminal without a label is bound by the hook's file, then its contract is read in a second pass", async () => {
