@@ -4,15 +4,17 @@ import { spaces, panes, agents, terminals, focused, exec, theme, window, layout,
 import { readWorktrees, issueBranchNumber, hasUncommittedChanges, removeWorktreeAndBranch } from "./git.js";
 import { forgeOf, checksSummary, isPullRequestFinished } from "./forge.js";
 import { issueLaunchTarget, sessionAgent } from "./cockpit-launch.js";
+import { withAlpha, button, iconButton, segmented, pill, countPill, notice, groupLabel, emptyState, skeletonBar } from "./kit.js";
 
 const REFRESH_EVERY_MS = 30000;
 const ICONS = "mods/gh-issues/icons";
+const SPINNER = "mods/workspace-chrome/spinner.svg";
+const BRANCH = "mods/workspace-chrome/git-branch.svg";
 // benni-cockpit's « + Claude » dialog, opened exactly as the Cockpit opens it (same props, one store),
 // prefilled through its target key; benni-cockpit's worker runs the launch.
 const COCKPIT_LAUNCH_TARGET_KEY = "benni.cockpit.launchTarget";
-const COCKPIT_LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 560, height: 440, props: { role: "launch" } };
+const COCKPIT_LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 600, height: 580, props: { role: "launch" } };
 const COCKPIT_TASKS_KEY = "benni.machines.tasks";
-const OUTCOME_GLYPH = { success: "✓", failure: "✗", pending: "●", skipped: "○", none: "" };
 const PR_STATE_LABEL = { OPEN: "ouverte", MERGED: "fusionnée", CLOSED: "fermée" };
 const SPACE_CLOSE_WAIT_MS = 10000;
 const BUSY_AGENT_STATUSES = new Set(["working", "blocked"]);
@@ -271,19 +273,47 @@ export default class GhIssues extends View {
       if (!checking()) this.refresh(cx, { withGithub: false });
     }
     const t = theme();
+    if (checking()) return this.checkViews(t);
     const currentPr = here.branch ? this.pullRequests.get(here.branch) : null;
-    const issues = this.shownIssues();
+    return this.panel(currentPr, this.shownIssues(), t);
+  }
+
+  panel(currentPr, issues, t) {
+    const showsWorktrees = this.finishedWorktrees().length > 0 || Boolean(this.cleanupReport);
     return v_flex().id("gh-issues").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(this.header(t))
-      .when(Boolean(currentPr), (el) => el.child(this.currentSessionCard(currentPr, t)))
-      .when(Boolean(this.note), (el) => el.child(div().px(14).py(6).text_size(11).text_color(t.ansi1).child(this.note)))
       .child(div().flex_1().min_h(0).relative()
-        .child(v_flex().id("gh-issues-list").absolute().inset_0().overflow_y_scroll().p(6).gap(2)
-          .when(this.finishedWorktrees().length > 0 || Boolean(this.cleanupReport), (el) => el.child(this.worktreesSection(t)))
-          .children(issues.map((issue) => this.issueRow(issue, t)))
-          .when(!issues.length, (el) => el.child(div().p(8).text_color(t.dim).child(this.emptyText()))))
+        .child(v_flex().id("gh-issues-list").absolute().inset_0().overflow_y_scroll().px(6).pt(6).pb(10).gap(6)
+          .when(Boolean(this.note), (el) => el.child(div().px(2).child(notice("gh-issues-note", this.note, t.ansi1, { icon: `${ICONS}/circle-alert.svg` }))))
+          .when(Boolean(currentPr), (el) => el.child(this.currentSessionCard(currentPr, t)))
+          .when(showsWorktrees, (el) => el.child(this.worktreesSection(t)))
+          .child(this.issueList(issues, t)))
         .child(Scrollbar.vertical("gh-issues-list").absolute().inset_0()));
+  }
+
+  issueList(issues, t) {
+    if (issues.length) {
+      return v_flex().gap(1)
+        .when(Boolean(this.note) || this.finishedWorktrees().length > 0, (el) => el.child(div().px(8).pt(4).pb(2).child(groupLabel("Ouvertes", t, { count: issues.length }))))
+        .children(issues.map((issue) => this.issueRow(issue, t)));
+    }
+    if (this.loading && !this.error) return this.skeletonRows(t);
+    if (this.error) {
+      return v_flex().p(6).gap(10).items_start()
+        .child(notice("gh-issues-error", this.error, t.ansi1, { icon: `${ICONS}/circle-alert.svg` }))
+        .child(button("gh-issues-retry", "Réessayer", "plain", t, (cx) => { this.refresh(cx, { withGithub: true }); cx.notify(); }, { icon: `${ICONS}/refresh.svg` }));
+    }
+    const filtered = this.onlyMine && this.issues.length > 0;
+    return emptyState("gh-issues-empty", filtered ? `${ICONS}/user.svg` : `${ICONS}/inbox.svg`, this.emptyText(),
+      filtered ? `${this.issues.length} issue${this.issues.length > 1 ? "s" : ""} ouverte${this.issues.length > 1 ? "s" : ""} dans le dépôt.` : this.repo ? "Tout est traité ici." : "Ouvre un terminal dans un dépôt Git.", t,
+      { action: filtered ? button("gh-issues-show-all", "Voir toutes les issues", "plain", t, (cx) => this.toggleOnlyMine(cx)) : null });
+  }
+
+  skeletonRows(t) {
+    return v_flex().px(8).pt(6).gap(16).children([180, 140, 210, 120, 165].map((width, index) => h_flex().id(`gh-issues-skeleton-${index}`).gap(10).items_start()
+      .child(div().size(14).flex_none().rounded_full().bg(t.hover))
+      .child(v_flex().gap(6).child(skeletonBar(width, t)).child(skeletonBar(56, t, { height: 7 })))));
   }
 
   emptyText() {
@@ -300,26 +330,29 @@ export default class GhIssues extends View {
   }
 
   header(t) {
-    return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(div().font_semibold().child("Issues"))
-      .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted)
-        .child(`${this.shownIssues().length} ouvertes`))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.repoLabel()))
-      .child(div().id("gh-issues-only-mine").h(22).px(8).flex().items_center().rounded(6).text_size(11).cursor_pointer()
-        .border_1().border_color(this.onlyMine ? t.accent : t.border)
-        .bg(this.onlyMine ? t.selected : t.background).text_color(this.onlyMine ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.toggleOnlyMine(cx))
-        .child("Mes issues"))
-      .child(div().id("gh-issues-refresh").w(22).h(22).flex().items_center().justify_center().rounded(6)
-        .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.refresh(cx, { withGithub: true }); cx.notify(); })
-        .child(this.loading ? div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90) : "↻"));
+    const options = [
+      { id: "all", label: "Toutes" },
+      { id: "mine", label: "Mes issues", icon: `${ICONS}/user.svg`, tooltip: this.viewer ? `Assignées à ${this.viewer.name}` : null },
+    ];
+    return v_flex().flex_none().px(12).pt(10).pb(10).gap(8).border_b(1).border_color(t.border)
+      .child(h_flex().h(26).gap(8).items_center()
+        .child(svg(`${ICONS}/issue.svg`).size(15).flex_none().text_color(t.ansi2))
+        .child(div().text_size(13.5).font_semibold().child(this.forge?.name === "Azure DevOps" ? "Work items" : "Issues"))
+        .child(countPill(this.shownIssues().length, t, this.shownIssues().length ? t.ansi2 : null))
+        .child(div().flex_1())
+        .child(this.loading
+          ? h_flex().size(26).flex_none().items_center().justify_center().text_color(t.dim).child(svg(SPINNER).size(13).spin(900))
+          : iconButton("gh-issues-refresh", `${ICONS}/refresh.svg`, "Actualiser", t, (cx) => { this.refresh(cx, { withGithub: true }); cx.notify(); })))
+      .child(h_flex().gap(8).items_center()
+        .child(h_flex().flex_1().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
+          .when(Boolean(this.repo?.name), (el) => el.child(svg(BRANCH).size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(this.repoLabel() || "—")))
+        .child(segmented("gh-issues-filter", options, this.onlyMine ? "mine" : "all", t, (_id, cx) => this.toggleOnlyMine(cx))));
   }
 
   currentSessionCard(pr, t) {
-    return v_flex().flex_none().m(6).p(8).gap(6).rounded(8).bg(t.surface).border_1().border_color(t.border)
-      .child(div().text_size(11).text_color(t.muted).child("PR de cette session"))
+    return v_flex().id("gh-issues-current-pr").flex_none().p(10).gap(8).rounded(9).bg(t.surface).border_1().border_color(t.border)
+      .child(groupLabel("PR de cette session", t))
       .child(this.pullRequestBlock(pr, t, "current"));
   }
 
@@ -328,100 +361,119 @@ export default class GhIssues extends View {
     const isAssigning = this.assigning === issue.number;
     const canAssignSelf = Boolean(this.viewer) && !this.isAssignedToViewer(issue);
     const replaced = this.forge?.hasSingleAssignee ? assignees[0] : null;
-    return h_flex().flex_none().gap(2).items_center()
-      .children(assignees.slice(0, 3).map((a) => a.id === this.viewer?.id
+    return h_flex().flex_none().items_center()
+      .children(assignees.slice(0, 3).map((a, index) => (a.id === this.viewer?.id
         ? this.viewerBadge(issue, isAssigning, t)
-        : this.badge(t.raised, t.muted).id(`assignee-${issue.number}-${a.id}`).tooltip(a.name).child(initialsOf(a.name))))
-      .when(assignees.length > 3, (el) => el.child(div().text_size(10).text_color(t.dim).child(`+${assignees.length - 3}`)))
-      .when(canAssignSelf, (el) => el.child(this.badge(t.background, t.dim).id(`assign-${issue.number}`)
-        .border_1().border_color(t.border).cursor_pointer().tooltip(replaced ? `M'assigner (remplace ${replaced.name})` : "M'assigner")
-        .hover((s) => s.text_color(t.foreground).border_color(t.accent))
-        .on_click((_e, cx) => { if (!isAssigning) this.toggleSelfAssigned(issue, cx); })
+        : this.badge(t.raised, t.muted, t).id(`assignee-${issue.number}-${a.id}`).tooltip(a.name).child(initialsOf(a.name)))
+        .when(index > 0, (el) => el.ml(-4))))
+      .when(assignees.length > 3, (el) => el.child(div().pl(3).text_size(10).text_color(t.dim).child(`+${assignees.length - 3}`)))
+      .when(canAssignSelf, (el) => el.child(this.badge(t.background, t.dim, t).id(`assign-${issue.number}`)
+        .when(assignees.length > 0, (el) => el.ml(3))
+        .border_dashed().border_color(t.input).cursor_pointer().tooltip(replaced ? `M'assigner (remplace ${replaced.name})` : "M'assigner")
+        .hover((s) => s.text_color(t.accent).border_color(t.accent))
+        .on_click((_e, cx) => { cx.stop_propagation(); if (!isAssigning) this.toggleSelfAssigned(issue, cx); })
         .child(isAssigning ? "…" : "+")));
   }
 
   viewerBadge(issue, isAssigning, t) {
-    return this.badge(t.accent, t.accent_foreground).id(`unassign-${issue.number}`).cursor_pointer().tooltip("Me retirer")
+    return this.badge(t.accent, t.accent_foreground, t).id(`unassign-${issue.number}`).cursor_pointer().tooltip("Me retirer")
       .hover((s) => s.bg(t.ansi1).text_color("#ffffff"))
-      .on_click((_e, cx) => { if (!isAssigning) this.toggleSelfAssigned(issue, cx); })
+      .on_click((_e, cx) => { cx.stop_propagation(); if (!isAssigning) this.toggleSelfAssigned(issue, cx); })
       .child(isAssigning ? "…" : initialsOf(this.viewer.name));
   }
 
-  badge(background, color) {
-    return div().w(18).h(18).flex().flex_none().items_center().justify_center().rounded_full().text_size(9).font_semibold()
-      .bg(background).text_color(color);
+  badge(background, color, t) {
+    return div().size(20).flex().flex_none().items_center().justify_center().rounded_full().text_size(8.5).font_semibold()
+      .border_1().border_color(t.background).bg(background).text_color(color);
   }
 
   claudeButton(issue, session, t) {
-    return div().id(`claude-${issue.number}`).w(22).h(22).flex().flex_none().items_center().justify_center().rounded(6)
-      .cursor_pointer().hover((s) => s.bg(t.raised))
+    return h_flex().id(`claude-${issue.number}`).h(24).px(session ? 7 : 0).when(!session, (el) => el.w(24)).gap(5).flex().flex_none().items_center().justify_center().rounded(7)
+      .when(Boolean(session), (el) => el.bg(withAlpha(CLAUDE_ORANGE, 0.12)).text_size(11).font_medium().text_color(CLAUDE_ORANGE))
+      .cursor_pointer().hover((s) => s.bg(withAlpha(CLAUDE_ORANGE, session ? 0.22 : 0.14))).active((s) => s.bg(withAlpha(CLAUDE_ORANGE, 0.28)))
       .tooltip(session ? "Ouvrir la session" : "Lancer Claude")
-      .on_click(() => {
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
         if (session) this.openSession(session);
         else this.launch(issue);
       })
-      .child(svg(`${ICONS}/claude.svg`).size(14).text_color("#D97757"));
+      .child(svg(`${ICONS}/claude.svg`).size(13).flex_none().text_color(CLAUDE_ORANGE))
+      .when(Boolean(session), (el) => el.child("Session"));
   }
 
   issueRow(issue, t) {
     const session = this.sessions.get(issue.number);
     const pr = session ? this.pullRequests.get(session.branch) : null;
     const summary = pr ? checksSummary(pr.checks) : "none";
-    return h_flex().id(`issue-${issue.number}`).flex_none().h(30).px(8).gap(8).items_center().rounded(7)
+    const age = ageOf(issue.updatedAt);
+    return h_flex().id(`issue-${issue.number}`).flex_none().px(8).py(7).gap(10).items_center().rounded(8)
       .hover((s) => s.bg(t.hover))
       .child(svg(`${ICONS}/issue.svg`).size(14).flex_none().text_color(t.ansi2))
-      .child(div().id(`issue-link-${issue.number}`).w(40).flex_none().text_size(11).text_color(t.dim).cursor_pointer()
-        .hover((s) => s.text_color(t.accent)).tooltip(`Voir sur ${this.forge?.name ?? "GitHub"}`)
-        .on_click((_e, cx) => openUrl(issue.url, cx)).child(`#${issue.number}`))
-      .child(div().flex_1().min_w(0).truncate().child(issue.title))
-      .when(Boolean(session), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).text_size(10)
-        .bg(t.raised).text_color(t.muted).child("session")))
-      .when(Boolean(pr), (el) => {
-        const look = pullRequestLook(pr, t);
-        return el.child(h_flex().id(`issue-pr-${issue.number}`).flex_none().gap(3).items_center().text_size(11).cursor_pointer()
-          .on_click((_e, cx) => openUrl(pr.url, cx))
-          .child(svg(look.icon).size(13).text_color(look.color))
-          .child(div().text_color(this.outcomeColor(summary, t)).child(`#${pr.number} ${OUTCOME_GLYPH[summary]}`)));
-      })
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().w_full().truncate().text_size(12.5).font_medium().child(issue.title))
+        .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
+          .child(div().id(`issue-link-${issue.number}`).flex_none().cursor_pointer()
+            .hover((s) => s.text_color(t.accent).underline()).tooltip(`Voir sur ${this.forge?.name ?? "GitHub"}`)
+            .on_click((_e, cx) => { cx.stop_propagation(); openUrl(issue.url, cx); }).child(`#${issue.number}`))
+          .when(Boolean(age), (el) => el.child(div().flex_none().child(`· ${age}`)))
+          .when(Boolean(pr), (el) => {
+            const look = pullRequestLook(pr, t);
+            return el.child(h_flex().id(`issue-pr-${issue.number}`).h(16).px(5).gap(3).flex_none().items_center().rounded(4).bg(t.hover).cursor_pointer()
+              .hover((s) => s.bg(t.selected)).tooltip(pr.title)
+              .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); })
+              .child(svg(look.icon).size(11).text_color(look.color))
+              .child(div().text_color(t.muted).child(`#${pr.number}`))
+              .when(summary !== "none", (el) => el.child(this.outcomeMark(summary, t, 10))));
+          })))
       .child(this.assigneeBadges(issue, t))
       .child(this.claudeButton(issue, session, t));
+  }
+
+  outcomeMark(outcome, t, size = 12) {
+    if (outcome === "pending") return h_flex().size(size).flex_none().items_center().justify_center().text_color(t.working).child(svg(SPINNER).size(size).spin(900));
+    if (outcome === "success") return svg(`${ICONS}/circle-check.svg`).size(size).flex_none().text_color(t.ansi2);
+    if (outcome === "failure") return svg(`${ICONS}/circle-x.svg`).size(size).flex_none().text_color(t.ansi1);
+    return h_flex().size(size).flex_none().items_center().justify_center().child(div().size(Math.round(size / 2)).rounded_full().border_1().border_color(t.dim));
   }
 
   pullRequestBlock(pr, t, scope) {
     const steps = pr.checks;
     const look = pullRequestLook(pr, t);
     const stateLabel = pr.isDraft && pr.state === "OPEN" ? "brouillon" : PR_STATE_LABEL[pr.state] ?? pr.state.toLowerCase();
-    return v_flex().gap(4)
-      .child(h_flex().id(`pr-${scope}-${pr.number}`).gap(6).items_center().cursor_pointer().on_click((_e, cx) => openUrl(pr.url, cx))
-        .child(svg(look.icon).size(14).flex_none().text_color(look.color))
-        .child(div().flex_none().text_size(11).text_color(t.accent).child(`#${pr.number}`))
-        .child(div().flex_1().min_w(0).truncate().child(pr.title))
-        .child(div().flex_none().px(5).py(1).rounded(4).text_size(10).bg(t.raised).text_color(look.color).child(stateLabel)))
+    const passed = steps.filter((step) => step.outcome === "success").length;
+    return v_flex().gap(6)
+      .child(h_flex().id(`pr-${scope}-${pr.number}`).gap(8).items_center().cursor_pointer().rounded(6)
+        .hover((s) => s.text_color(t.accent))
+        .on_click((_e, cx) => openUrl(pr.url, cx))
+        .child(svg(look.icon).size(15).flex_none().text_color(look.color))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().child(pr.title))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(`#${pr.number}`))
+        .child(pill(stateLabel, look.color)))
       .when(!steps.length, (el) => el.child(div().text_size(11).text_color(t.dim).child("Aucun check")))
-      .children(steps.map((step, index) =>
-        h_flex().id(`check-${scope}-${pr.number}-${index}`).h(22).px(4).gap(6).items_center().rounded(5).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).on_click((_e, cx) => openUrl(step.url, cx))
-          .child(step.outcome === "pending"
-            ? div().w(12).flex_none().text_color(t.working).frames(["◐", "◓", "◑", "◒"], 160)
-            : div().w(12).flex_none().text_color(this.outcomeColor(step.outcome, t)).child(OUTCOME_GLYPH[step.outcome]))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).child(step.name))));
+      .when(steps.length > 0, (el) => el.child(v_flex().gap(1).pt(2).border_t_1().border_color(t.border)
+        .child(h_flex().h(22).gap(6).items_center().text_size(10.5).text_color(t.dim)
+          .child(div().flex_1().child("Checks"))
+          .child(div().child(`${passed}/${steps.length}`)))
+        .children(steps.map((step, index) =>
+          h_flex().id(`check-${scope}-${pr.number}-${index}`).h(24).px(4).gap(8).items_center().rounded(5).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => openUrl(step.url, cx))
+            .child(this.outcomeMark(step.outcome, t))
+            .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(step.outcome === "failure" ? t.foreground : t.muted).child(step.name))))));
   }
 
   worktreesSection(t) {
     const finished = this.finishedWorktrees();
     const cleanable = this.cleanableWorktrees();
     const isCleaning = Boolean(this.cleaningPath);
-    return v_flex().flex_none().mb(6).p(6).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
-      .child(h_flex().h(26).px(4).gap(6).items_center()
-        .child(div().text_size(11).font_semibold().text_color(t.muted).child("Worktrees à nettoyer"))
-        .child(div().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).child(String(finished.length)))
-        .child(div().flex_1())
+    return v_flex().id("gh-issues-worktrees").flex_none().p(8).gap(4).rounded(9).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().pl(2).gap(6).items_center()
+        .child(div().flex_1().child(groupLabel("Worktrees à nettoyer", t, { count: finished.length })))
         .when(cleanable.length > 1 && !isCleaning && !this.cleanupConfirming, (el) => el.child(
-          this.actionButton("worktrees-clean-all", `Nettoyer les ${cleanable.length}`, t, false,
+          button("worktrees-clean-all", `Nettoyer les ${cleanable.length}`, "plain", t,
             (cx) => { this.cleanupConfirming = cleanable.map((w) => w.path); cx.notify(); }))))
       .when(Boolean(this.cleanupConfirming), (el) => el.child(this.cleanupConfirmation(t)))
       .children(finished.map((worktree) => this.worktreeRow(worktree, t)))
-      .when(Boolean(this.cleanupReport), (el) => el.child(div().px(4).py(2).text_size(11).text_color(t.muted).child(this.cleanupReport)));
+      .when(Boolean(this.cleanupReport), (el) => el.child(div().px(4).pt(2).whitespace_normal().text_size(11).text_color(t.muted).child(this.cleanupReport)));
   }
 
   worktreeRow(worktree, t) {
@@ -430,19 +482,17 @@ export default class GhIssues extends View {
     const isDirty = this.uncommitted.has(worktree.path);
     const isCleaning = this.cleaningPath === worktree.path;
     const canOffer = !isDirty && !this.cleaningPath && !this.cleanupConfirming;
-    return h_flex().id(`worktree-${worktree.path}`).h(30).px(4).gap(6).items_center().rounded(6)
+    return h_flex().id(`worktree-${worktree.path}`).min_h(32).px(4).gap(8).items_center().rounded(6)
       .child(svg(look.icon).size(13).flex_none().text_color(look.color))
       .child(div().id(`worktree-pr-${worktree.path}`).flex_none().text_size(11).text_color(look.color).cursor_pointer()
+        .hover((s) => s.underline())
         .on_click((_e, cx) => openUrl(pr.url, cx)).child(`#${pr.number}`))
       .child(div().flex_1().min_w(0).truncate().text_size(12).child(worktree.branch))
-      .when(worktree.isFolderMissing, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("dossier absent")))
-      .when(isDirty, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.ansi3).child("non commité")))
-      .when(isCleaning, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted)
-        .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))))
-      .when(canOffer, (el) => el.child(div().id(`worktree-clean-${worktree.path}`).h(22).px(8).flex().flex_none().items_center()
-        .rounded(6).text_size(11).cursor_pointer().text_color(t.ansi5).bg(t.ansi5 + "1a").border_1().border_color(t.ansi5 + "55")
-        .on_click((_e, cx) => { this.cleanupConfirming = [worktree.path]; cx.notify(); })
-        .child("Nettoyer")));
+      .when(worktree.isFolderMissing, (el) => el.child(pill("dossier absent", t.dim)))
+      .when(isDirty, (el) => el.child(pill("non commité", t.ansi3)))
+      .when(isCleaning, (el) => el.child(svg(SPINNER).size(12).flex_none().text_color(t.muted).spin(900)))
+      .when(canOffer, (el) => el.child(button(`worktree-clean-${worktree.path}`, "Nettoyer", "plain", t,
+        (cx) => { this.cleanupConfirming = [worktree.path]; cx.notify(); })));
   }
 
   cleanupConfirmation(t) {
@@ -450,25 +500,79 @@ export default class GhIssues extends View {
     const closing = worktrees.flatMap((w) => spacesIn(w.path, this.repo?.on));
     const busyAgents = busyAgentCount(closing);
     const what = worktrees.length === 1 ? `le worktree et la branche ${worktrees[0].branch}` : `${worktrees.length} worktrees et leurs branches`;
-    return v_flex().p(8).gap(6).rounded(6).bg(t.background).border_1().border_color(t.ansi1 + "55").text_size(12)
-      .child(div().child(`Supprimer ${what} ?`))
-      .when(closing.length > 0, (el) => el.child(div().text_size(11).text_color(t.muted)
+    return v_flex().id("worktrees-clean-confirmation").p(10).gap(6).rounded(8).bg(withAlpha(t.ansi1, 0.06)).border_1().border_color(withAlpha(t.ansi1, 0.3)).text_size(12)
+      .child(div().whitespace_normal().font_medium().child(`Supprimer ${what} ?`))
+      .when(closing.length > 0, (el) => el.child(div().whitespace_normal().text_size(11).text_color(t.muted)
         .child(`Space${closing.length > 1 ? "s" : ""} fermé${closing.length > 1 ? "s" : ""} : ${closing.map((s) => s.name).join(", ")}`)))
       .when(busyAgents > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1)
         .child(`${busyAgents} agent${busyAgents > 1 ? "s" : ""} en cours ${busyAgents > 1 ? "seront arrêtés" : "sera arrêté"}`)))
-      .child(h_flex().gap(6)
-        .child(div().id("worktrees-clean-confirm").h(26).px(10).flex().items_center().rounded(6).cursor_pointer()
-          .bg(t.ansi1).text_color("#ffffff").on_click((_e, cx) => this.cleanUp(this.cleanupConfirming, cx)).child("Supprimer"))
-        .child(this.actionButton("worktrees-clean-cancel", "Annuler", t, false, (cx) => { this.cleanupConfirming = null; cx.notify(); })));
+      .child(h_flex().pt(2).gap(6).justify_end()
+        .child(button("worktrees-clean-cancel", "Annuler", "plain", t, (cx) => { this.cleanupConfirming = null; cx.notify(); }))
+        .child(button("worktrees-clean-confirm", "Supprimer", "danger", t, (cx) => this.cleanUp(this.cleanupConfirming, cx))));
   }
 
-  actionButton(id, label, t, isPrimary, onPress) {
-    return div().id(id).h(26).px(10).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
-      .bg(isPrimary ? t.solid : t.raised).text_color(isPrimary ? t.solid_foreground : t.foreground)
-      .on_click((_e, cx) => onPress(cx)).child(label);
+  // Under `herdr-app check`: the loading rows, issues with a session, its PR and checks, the worktrees to
+  // clean with a confirmation, an error and the empty list, one panel each.
+  checkViews(t) {
+    const sample = checkSample();
+    const views = [];
+    this.loading = true;
+    views.push(this.panel(null, [], t));
+    this.loading = false;
+    Object.assign(this, sample.state);
+    views.push(this.panel(sample.currentPr, this.issues, t));
+    this.cleanupConfirming = [sample.state.linkedWorktrees[0].path];
+    this.note = "Affectation impossible : réseau";
+    views.push(this.panel(null, this.issues, t));
+    this.error = "Pas un dépôt Git";
+    views.push(this.panel(null, [], t));
+    this.error = "";
+    this.onlyMine = true;
+    this.issues = [];
+    views.push(this.panel(null, [], t));
+    return v_flex().w(368).children(views.map((view) => div().h(560).flex_none().child(view)));
   }
+}
 
-  outcomeColor(outcome, t) {
-    return { success: t.ansi2, failure: t.ansi1, pending: t.working, skipped: t.dim, none: t.dim }[outcome];
-  }
+const CLAUDE_ORANGE = "#d97757";
+
+// "2 h", "3 j", "5 sem.": how long ago an issue last changed; null when the forge gives no date.
+function ageOf(iso) {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(at)) return null;
+  const minutes = Math.max(0, (Date.now() - at) / 60000);
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))} min`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h`;
+  if (minutes < 60 * 24 * 14) return `${Math.round(minutes / 60 / 24)} j`;
+  return `${Math.round(minutes / 60 / 24 / 7)} sem.`;
+}
+
+function checkSample() {
+  const session = { path: "/repo-wt/issue-12", branch: "issue-12-login", isFolderMissing: false };
+  const finished = { path: "/repo-wt/issue-7", branch: "issue-7-docs", isFolderMissing: false };
+  const checks = [
+    { name: "build", outcome: "success", url: "" },
+    { name: "test (ubuntu)", outcome: "failure", url: "" },
+    { name: "lint", outcome: "pending", url: "" },
+    { name: "deploy", outcome: "skipped", url: "" },
+  ];
+  const currentPr = { number: 40, title: "Fix the login redirect", state: "OPEN", isDraft: false, url: "", checks };
+  const viewer = { id: "u1", name: "Johan BONASSI" };
+  return {
+    currentPr,
+    state: {
+      repo: { main: "/repo", name: "repo", on: null },
+      forge: { name: "GitHub", hasSingleAssignee: false },
+      viewer,
+      issues: [
+        { number: 12, title: "Login redirects to a blank page", url: "", updatedAt: new Date(Date.now() - 3 * 3600000).toISOString(), assignees: [viewer, { id: "u2", name: "Marie Curie" }] },
+        { number: 9, title: "A very long issue title that has to be truncated in a narrow panel", url: "", assignees: [] },
+      ],
+      sessions: new Map([[12, session]]),
+      linkedWorktrees: [finished, session],
+      pullRequests: new Map([[session.branch, currentPr], [finished.branch, { number: 31, title: "Docs", state: "MERGED", url: "", checks: [] }]]),
+      uncommitted: new Set(),
+      cleanupReport: "1 nettoyé",
+    },
+  };
 }

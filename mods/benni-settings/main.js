@@ -10,6 +10,26 @@ import { spaces, machines, props, closeOverlay, theme, shared, setShared, exec, 
 import { machineOfKey } from "./machine-files.js";
 import { PROJECTS_FILE, parseProjectsFile, listedProjects, draftOf, draftProblem, saveDraft, removeProject, projectsText, repoSummary } from "./projects-editor.js";
 import { DEFAULT_WORKSPACE, WORKSPACES_CACHE_KEY, readWorkspaces, workspacesState, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
+import { withAlpha, button, iconButton, toggle, segmented, pill, tile, notice, card, settingRow, groupLabel, emptyState, skeletonBar } from "./kit.js";
+
+const ICONS = {
+  alert: "mods/benni-settings/icons/circle-alert.svg",
+  current: "mods/benni-settings/icons/circle-check.svg",
+  outdated: "mods/benni-settings/icons/circle-arrow-up.svg",
+  trash: "mods/benni-settings/icons/trash.svg",
+  pen: "mods/benni-settings/icons/pen.svg",
+  up: "mods/benni-settings/icons/arrow-up.svg",
+  down: "mods/benni-settings/icons/arrow-down.svg",
+  plus: "mods/benni-settings/icons/plus.svg",
+  check: "mods/benni-settings/icons/check.svg",
+  folder: "mods/benni-settings/icons/folder.svg",
+  refresh: "mods/benni-settings/icons/refresh.svg",
+  chevronRight: "mods/workspace-chrome/chevron-right.svg",
+};
+const SPINNER = "mods/workspace-chrome/spinner.svg";
+const MONO = "JetBrains Mono";
+// A workspace's or a project's letter tile, one tint per place in the list.
+const markColor = (t, index) => [t.ansi4, t.ansi5, t.ansi6, t.ansi2, t.ansi3][index % 5];
 
 // The layout's update check, repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
 // install.sh records the commit it installed in <appHome>/hc-layout.json; shared("benni.update") = { installed, latest }.
@@ -62,10 +82,10 @@ const SETTINGS_MACHINE_KEY = "benni.settings.machine";
 // benni-cockpit's launch dialog names the section to open on (« Ouvrir les Réglages »: projects).
 const SETTINGS_SECTION_KEY = "benni.settings.section";
 const SECTIONS = [
-  { id: "workspaces", label: "Workspaces", icon: "mods/workspace-chrome/layers.svg" },
-  { id: "projects", label: "Projets", icon: "mods/workspace-chrome/folder.svg" },
-  { id: "wsl", label: "WSL", icon: "mods/workspace-chrome/terminal.svg" },
-  { id: "update", label: "Mise à jour", icon: "mods/git-graph/icons/refresh.svg" },
+  { id: "workspaces", label: "Workspaces", icon: "mods/workspace-chrome/layers.svg", summary: "Des groupes de spaces au-dessus de la liste des Spaces, par machine." },
+  { id: "projects", label: "Projets", icon: "mods/workspace-chrome/folder.svg", summary: "Les projets que « + Claude » propose, avec le dossier du dépôt sur chaque machine." },
+  { id: "wsl", label: "WSL", icon: "mods/workspace-chrome/terminal.svg", summary: "Travailler dans une distribution Linux depuis Windows." },
+  { id: "update", label: "Mise à jour", icon: "mods/git-graph/icons/refresh.svg", summary: "Le layout benni et ses mods, installés depuis GitHub." },
 ];
 
 // install.sh replaces this mod, and Herdr's reload kills the children of its exec: the install runs detached
@@ -142,6 +162,9 @@ export default class Settings extends View {
     this.handle.focus();
     if (checking()) {
       this.projects = { state: "ready", text: null, json: { version: 1, projects: [{ id: "hc-layout", name: "hc-layout", repo: { "": "/Users/johan/Code/hc-layout" } }] }, error: "" };
+      this.openProjectForm(null, cx);
+      this.sampleProjectForm = this.projectForm;
+      this.projectForm = null;
       return;
     }
     this.readProjectsFile(cx);
@@ -492,55 +515,40 @@ export default class Settings extends View {
     cx.notify();
   }
 
-  iconButton(id, icon, tooltip, t, action, { disabled = false, danger = false } = {}) {
-    return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(6)
-      .text_color(disabled ? t.dim + "66" : t.dim).tooltip(tooltip)
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(danger ? t.blocked : t.foreground)).on_click(action))
-      .child(typeof icon === "string" && icon.endsWith(".svg") ? svg(icon).size(14) : icon);
-  }
+  // --- Drawing ---------------------------------------------------------------------------------
 
-  textButton(id, label, primary, t, action) {
-    return h_flex().id(id).h(28).px(12).flex_none().items_center().rounded(7).border_1()
-      .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12).font_medium()
-      .cursor_pointer().hover((s) => s.opacity(0.88)).on_click(action).child(label);
-  }
-
-  toggle(id, on, t, action) {
-    return h_flex().id(id).w(34).h(20).p(2).flex_none().rounded(10).cursor_pointer()
-      .bg(on ? t.accent : t.input).when(on, (el) => el.justify_end())
-      .on_click(action)
-      .child(div().size(16).rounded(8).bg("#ffffff"));
-  }
-
-  workspaceRow(w, index, store, counts, t) {
+  workspaceRow(w, index, store, counts, writable, t) {
     const isDefault = w.id === DEFAULT_WORKSPACE.id;
     const count = counts.get(w.id) ?? 0;
-    const row = h_flex().id(`ws-${w.id}`).h(38).px(10).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.surface);
+    const row = h_flex().id(`ws-${w.id}`).w_full().min_h(48).px(12).py(8).gap(10).items_center();
     if (this.deleting === w.id) {
       const where = store.list.find((k) => k.id === DEFAULT_WORKSPACE.id)?.name ?? DEFAULT_WORKSPACE.name;
       const detail = count ? `Ses ${count} space${count > 1 ? "s" : ""} iront dans « ${where} ».` : "Il ne contient aucun space.";
-      return row.border_color(t.blocked + "66").bg(t.blocked + "12")
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(`Supprimer « ${w.name} » ? ${detail}`))
-        .child(this.textButton(`ws-delete-cancel-${w.id}`, "Annuler", false, t, (_e, cx) => { this.deleting = null; cx.notify(); }))
-        .child(this.textButton(`ws-delete-yes-${w.id}`, "Supprimer", true, t, (_e, cx) => this.deleteWorkspace(w.id, cx)));
+      return row.bg(withAlpha(t.ansi1, 0.06))
+        .child(tile(ICONS.trash, t.ansi1))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12.5).text_color(t.foreground).child(`Supprimer « ${w.name} » ? ${detail}`))
+        .child(button(`ws-delete-cancel-${w.id}`, "Annuler", "plain", t, (cx) => { this.deleting = null; cx.notify(); }))
+        .child(button(`ws-delete-yes-${w.id}`, "Supprimer", "danger", t, (cx) => this.deleteWorkspace(w.id, cx)));
     }
-    const name = this.renaming === w.id
+    const renaming = this.renaming === w.id;
+    const name = renaming
       ? Input.new(this.renameInput).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground)
-      : div().id(`ws-name-${w.id}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).cursor_pointer()
+      : div().id(`ws-name-${w.id}`).flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).cursor_pointer()
         .on_click((e, cx) => { if (e.click_count === 2) this.startRename(w, cx); }).child(w.name);
     return row
+      .child(tile(w.name.trim().charAt(0).toUpperCase() || "·", isDefault ? t.accent : markColor(t, index)))
       .child(name)
-      .when(isDefault, (el) => el.child(div().flex_none().px(6).h(18).rounded(4).bg(t.raised).text_size(10.5).text_color(t.muted).flex().items_center().child("par défaut")))
-      .child(div().flex_none().w(64).text_size(11.5).text_color(t.dim).child(`${count} space${count > 1 ? "s" : ""}`))
-      .child(this.iconButton(`ws-up-${w.id}`, "↑", "Monter", t, (_e, cx) => this.moveWorkspace(w.id, -1, cx), { disabled: index === 0 }))
-      .child(this.iconButton(`ws-down-${w.id}`, "↓", "Descendre", t, (_e, cx) => this.moveWorkspace(w.id, 1, cx), { disabled: index === store.list.length - 1 }))
-      .child(this.renaming === w.id
-        ? this.iconButton(`ws-rename-ok-${w.id}`, "✓", "Valider", t, (_e, cx) => this.finishRename(cx))
-        : this.iconButton(`ws-rename-${w.id}`, "✎", "Renommer", t, (_e, cx) => this.startRename(w, cx)))
-      .child(this.iconButton(`ws-delete-${w.id}`, "mods/git-graph/icons/trash.svg",
-        isDefault ? "Le workspace par défaut accueille les spaces sans workspace : il ne se supprime pas" : "Supprimer",
-        t, (_e, cx) => { this.deleting = w.id; this.renaming = null; cx.notify(); }, { disabled: isDefault || !this.machineReach(this.machine).writable, danger: true }));
+      .when(isDefault && !renaming, (el) => el.child(pill("par défaut", t.muted)))
+      .when(!renaming, (el) => el.child(div().flex_none().w(62).text_right().text_size(11.5).text_color(t.dim).child(`${count} space${count > 1 ? "s" : ""}`)))
+      .child(h_flex().flex_none().gap(1).items_center()
+        .child(iconButton(`ws-up-${w.id}`, ICONS.up, "Monter", t, (cx) => this.moveWorkspace(w.id, -1, cx), { disabled: index === 0 || !writable }))
+        .child(iconButton(`ws-down-${w.id}`, ICONS.down, "Descendre", t, (cx) => this.moveWorkspace(w.id, 1, cx), { disabled: index === store.list.length - 1 || !writable }))
+        .child(renaming
+          ? iconButton(`ws-rename-ok-${w.id}`, ICONS.check, "Valider", t, (cx) => this.finishRename(cx))
+          : iconButton(`ws-rename-${w.id}`, ICONS.pen, "Renommer", t, (cx) => this.startRename(w, cx), { disabled: !writable }))
+        .child(iconButton(`ws-delete-${w.id}`, ICONS.trash,
+          isDefault ? "Le workspace par défaut accueille les spaces sans workspace : il ne se supprime pas" : "Supprimer",
+          t, (cx) => { this.deleting = w.id; this.renaming = null; cx.notify(); }, { disabled: isDefault || !writable, danger: true })));
   }
 
   workspacesSection(t) {
@@ -552,113 +560,122 @@ export default class Settings extends View {
     }
     const { writable, why } = this.machineReach(this.machine);
     const { state, error } = workspacesState(this.machine);
-    const notice = !writable
+    const readOnly = !writable
       ? `${this.machine} : ${why}. ${state === "unknown" ? "Ses workspaces n'ont jamais été lus." : "Dernière copie connue, en lecture seule."}`
       : state === "offline" ? `Lecture impossible : ${error}` : "";
-    return v_flex().gap(14)
-      .child(this.machinePicker(t))
-      .when(Boolean(notice), (el) => el.child(div().w_full().px(10).py(6).rounded(7).bg(t.blocked + "12").border_1().border_color(t.blocked + "55")
-        .text_size(11.5).text_color(t.blocked).child(notice)))
-      .child(h_flex().gap(12).items_center().when(!writable, (el) => el.opacity(0.5))
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(13).font_medium().text_color(t.foreground).child("Utiliser les workspaces"))
-          .child(div().w_full().text_size(11.5).text_color(t.muted).child("Regroupe les spaces de la barre latérale (travail, perso…). Glisse un space sur un workspace pour l'y ranger.")))
-        .child(this.toggle("ws-enabled", store.enabled, t, (_e, cx) => this.setEnabled(!store.enabled, cx))))
-      .child(v_flex().gap(6).when(!store.enabled || !writable, (el) => el.opacity(0.5))
-        .children(store.list.map((w, i) => this.workspaceRow(w, i, store, counts, t))))
-      .child(h_flex().gap(8).items_center().when(!store.enabled || !writable, (el) => el.opacity(0.5))
-        .child(Input.new(this.addInput).flex_1().h(30).px(10).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground))
-        .child(this.textButton("ws-add", "Ajouter", true, t, (_e, cx) => this.addWorkspace(cx))))
-      .when(Boolean(this.saveError), (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.saveError)));
+    const listDimmed = !store.enabled || !writable;
+    const addRow = h_flex().id("ws-add-row").w_full().px(12).py(8).gap(10).items_center().bg(withAlpha(t.background, 0.4))
+      .child(h_flex().size(28).flex_none().items_center().justify_center().rounded(8).border_1().border_color(t.border).text_color(t.dim).child(svg(ICONS.plus).size(13)))
+      .child(Input.new(this.addInput).flex_1().h(28).px(2).text_size(12.5).text_color(t.foreground))
+      .child(button("ws-add", "Ajouter", "primary", t, (cx) => this.addWorkspace(cx), { disabled: !writable }));
+    return v_flex().gap(16)
+      .when(this.machineChoices().length > 1, (el) => el.child(this.machinePicker(t)))
+      .when(Boolean(readOnly), (el) => el.child(notice("ws-read-only", readOnly, t.blocked, { icon: ICONS.alert })))
+      .child(card("ws-option", [settingRow("ws-option-row", "Utiliser les workspaces",
+        "Regroupe les spaces de la barre latérale (travail, perso…). Glisse un space sur un workspace pour l'y ranger.",
+        toggle("ws-enabled", store.enabled, t, (cx) => this.setEnabled(!store.enabled, cx), { disabled: !writable }), t, { dimmed: !writable })], t))
+      .child(v_flex().gap(6).when(listDimmed, (el) => el.opacity(0.55))
+        .child(groupLabel("Workspaces", t, { count: store.list.length }))
+        .child(card("ws-list", [...store.list.map((w, i) => this.workspaceRow(w, i, store, counts, writable, t)), addRow], t)))
+      .when(Boolean(this.saveError), (el) => el.child(notice("ws-save-error", this.saveError, t.blocked, { icon: ICONS.alert })));
   }
 
   field(label, control, t, hint = "") {
-    return h_flex().gap(10).items_center()
-      .child(div().w(120).flex_none().text_size(12).text_color(t.muted).child(label))
-      .child(v_flex().flex_1().min_w(0).gap(2).child(control)
-        .when(Boolean(hint), (el) => el.child(div().text_size(11).text_color(t.dim).child(hint))));
+    return h_flex().gap(12).items_start()
+      .child(div().w(132).flex_none().pt(7).text_size(12).text_color(t.muted).child(label))
+      .child(v_flex().flex_1().min_w(0).gap(4).child(control)
+        .when(Boolean(hint), (el) => el.child(div().whitespace_normal().text_size(11).text_color(t.dim).child(hint))));
   }
 
   textField(state, t) {
-    return Input.new(state).w_full().h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
+    return Input.new(state).w_full().h(30).px(10).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
   }
 
-  projectFormCard(t) {
+  projectFormRow(t) {
     const { draft, inputs, error, saving } = this.projectForm;
     const repoField = ([key, state]) => this.field(key ? `Dépôt · ${key}` : "Dépôt · cet ordinateur",
       h_flex().gap(6).items_center().child(div().flex_1().min_w(0).child(this.textField(state, t)))
-        .when(!key, (el) => el.child(this.textButton("project-pick-folder", "Choisir…", false, t, (_e, cx) => this.chooseRepoFolder(key, cx)))), t);
-    return v_flex().gap(8).p(12).rounded(8).border_1().border_color(t.accent + "66").bg(t.surface)
-      .child(div().text_size(13).font_semibold().child(draft.id ? `Modifier « ${draft.name} »` : "Nouveau projet"))
+        .when(!key, (el) => el.child(button("project-pick-folder", "Choisir…", "plain", t, (cx) => this.chooseRepoFolder(key, cx), { icon: ICONS.folder }))), t);
+    return v_flex().id("project-form").relative().w_full().p(14).gap(10).bg(withAlpha(t.accent, 0.04))
+      .child(div().absolute().left(0).top(0).bottom(0).w(2).bg(t.accent))
+      .child(h_flex().gap(10).items_center().pb(2)
+        .child(tile(draft.id ? ICONS.pen : ICONS.plus, t.accent))
+        .child(div().text_size(13).font_semibold().child(draft.id ? `Modifier « ${draft.name} »` : "Nouveau projet")))
       .child(this.field("Nom", this.textField(inputs.name, t), t, draft.id ? `id ${draft.id} · contexte benni/context-${draft.id}.md` : "L'id et le fichier de contexte se déduisent du nom."))
       .children(Object.entries(inputs.repo).map(repoField))
       .child(this.field("Sous-dossier", this.textField(inputs.subfolder, t), t, "Où l'agent démarre, depuis la racine du dépôt."))
       .child(this.field("Préfixe de branche", this.textField(inputs.branchPrefix, t), t))
       .child(this.field("Base", this.textField(inputs.baseRef, t), t, "La branche d'où part chaque worktree."))
-      .child(this.field("Worktree par tâche", this.toggle("project-worktree", draft.worktree, t, (_e, cx) => { draft.worktree = !draft.worktree; cx.notify(); }), t,
+      .child(this.field("Worktree par tâche", h_flex().h(30).items_center().child(toggle("project-worktree", draft.worktree, t, (cx) => { draft.worktree = !draft.worktree; cx.notify(); })), t,
         draft.worktree ? "Chaque tâche a sa branche et son dossier." : "L'agent travaille dans le dépôt, sur sa branche courante."))
-      .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(t.blocked).child(error)))
-      .child(h_flex().gap(8).justify_end()
-        .child(this.textButton("project-cancel", "Annuler", false, t, (_e, cx) => { this.closeProjectForm(); cx.notify(); }))
-        .child(this.textButton("project-save", saving ? "Enregistrement…" : "Enregistrer", true, t, (_e, cx) => this.saveProjectForm(cx))));
+      .when(Boolean(error), (el) => el.child(notice("project-form-error", error, t.blocked, { icon: ICONS.alert })))
+      .child(h_flex().pt(4).gap(8).justify_end()
+        .child(button("project-cancel", "Annuler", "plain", t, (cx) => { this.closeProjectForm(); cx.notify(); }))
+        .child(button("project-save", saving ? "Enregistrement…" : "Enregistrer", "primary", t, (cx) => this.saveProjectForm(cx), { disabled: saving })));
   }
 
-  projectRow(entry, t) {
-    const row = h_flex().id(`project-${entry.id}`).min_h(44).px(10).py(6).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.surface);
+  projectRow(entry, index, t) {
+    const row = h_flex().id(`project-${entry.id}`).w_full().min_h(52).px(12).py(8).gap(10).items_center();
     if (this.deletingProject === entry.id) {
-      return row.border_color(t.blocked + "66").bg(t.blocked + "12")
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(`Supprimer « ${entry.name ?? entry.id} » ? Ses tâches gardent leur id de projet.`))
-        .child(this.textButton(`project-delete-cancel-${entry.id}`, "Annuler", false, t, (_e, cx) => { this.deletingProject = null; cx.notify(); }))
-        .child(this.textButton(`project-delete-yes-${entry.id}`, "Supprimer", true, t, (_e, cx) => this.deleteProject(entry.id, cx)));
+      return row.bg(withAlpha(t.ansi1, 0.06))
+        .child(tile(ICONS.trash, t.ansi1))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12.5).child(`Supprimer « ${entry.name ?? entry.id} » ? Ses tâches gardent leur id de projet.`))
+        .child(button(`project-delete-cancel-${entry.id}`, "Annuler", "plain", t, (cx) => { this.deletingProject = null; cx.notify(); }))
+        .child(button(`project-delete-yes-${entry.id}`, "Supprimer", "danger", t, (cx) => this.deleteProject(entry.id, cx)));
     }
+    const name = entry.name || entry.id;
     return row
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().truncate().text_size(13).font_medium().child(entry.name || entry.id))
+      .child(tile(name.charAt(0).toUpperCase(), markColor(t, index)))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(h_flex().gap(7).items_center()
+          .child(div().min_w(0).truncate().text_size(13).font_medium().child(name))
+          .when(entry.worktree === false, (el) => el.child(pill("sur place", t.muted))))
         .child(div().truncate().text_size(11.5).text_color(t.dim).child(repoSummary(entry))))
-      .child(this.iconButton(`project-edit-${entry.id}`, "✎", "Modifier", t, (_e, cx) => this.openProjectForm(entry, cx)))
-      .child(this.iconButton(`project-delete-${entry.id}`, "mods/git-graph/icons/trash.svg", "Supprimer", t,
-        (_e, cx) => { this.deletingProject = entry.id; this.closeProjectForm(); cx.notify(); }, { danger: true }));
+      .child(h_flex().flex_none().gap(1)
+        .child(iconButton(`project-edit-${entry.id}`, ICONS.pen, "Modifier", t, (cx) => this.openProjectForm(entry, cx)))
+        .child(iconButton(`project-delete-${entry.id}`, ICONS.trash, "Supprimer", t,
+          (cx) => { this.deletingProject = entry.id; this.closeProjectForm(); cx.notify(); }, { danger: true })));
   }
 
   projectsSection(t) {
     const { state, json, error } = this.projects;
-    const intro = div().w_full().text_size(11.5).text_color(t.muted)
-      .child("Les projets que « + Claude » propose, avec le dossier du dépôt sur chaque machine. Enregistrés dans benni/projects.json de cet ordinateur.");
-    if (state === "loading") return v_flex().gap(14).child(intro).child(div().text_size(12).text_color(t.dim).child("Lecture…"));
+    const where = h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
+      .child(svg(ICONS.folder).size(12).flex_none())
+      .child("Enregistrés dans benni/projects.json de cet ordinateur.");
+    if (state === "loading") return v_flex().gap(8).child(skeletonBar(220, t)).child(skeletonBar(160, t));
     if (state === "invalid") {
-      return v_flex().gap(14).child(intro)
-        .child(div().w_full().px(10).py(6).rounded(7).bg(t.blocked + "12").border_1().border_color(t.blocked + "55").text_size(11.5).text_color(t.blocked)
-          .child(`${error} Corrige le fichier à la main : les Réglages ne l'écraseront pas.`))
+      return v_flex().gap(12)
+        .child(notice("projects-invalid", `${error} Corrige le fichier à la main : les Réglages ne l'écraseront pas.`, t.blocked, { icon: ICONS.alert }))
         .child(h_flex().gap(8)
-          .child(this.textButton("projects-copy-path", "Copier le chemin", false, t, (_e, cx) => cx.write_to_clipboard(`${appHome()}/${PROJECTS_FILE}`)))
-          .child(this.textButton("projects-reload", "Relire", false, t, (_e, cx) => this.readProjectsFile(cx))));
+          .child(button("projects-copy-path", "Copier le chemin", "plain", t, (cx) => cx.write_to_clipboard(`${appHome()}/${PROJECTS_FILE}`)))
+          .child(button("projects-reload", "Relire", "plain", t, (cx) => this.readProjectsFile(cx), { icon: ICONS.refresh })));
     }
     const entries = listedProjects(json);
     const editingId = this.projectForm?.draft.id ?? null;
-    return v_flex().gap(14)
-      .child(intro)
-      .child(v_flex().gap(6)
-        .children(entries.map((entry) => (this.projectForm && editingId === entry.id ? this.projectFormCard(t) : this.projectRow(entry, t))))
-        .when(entries.length === 0 && !this.projectForm, (el) => el.child(div().text_size(12.5).text_color(t.dim).child("Aucun projet déclaré.")))
-        .when(Boolean(this.projectForm) && !editingId, (el) => el.child(this.projectFormCard(t))))
-      .when(!this.projectForm, (el) => el.child(h_flex().child(this.textButton("project-add", "Nouveau projet", true, t, (_e, cx) => this.openProjectForm(null, cx)))))
-      .when(Boolean(this.saveError) && !this.projectForm, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.saveError)));
+    const addButton = button("project-add", "Nouveau projet", "primary", t, (cx) => this.openProjectForm(null, cx), { icon: ICONS.plus });
+    const rows = [
+      ...entries.map((entry, index) => (this.projectForm && editingId === entry.id ? this.projectFormRow(t) : this.projectRow(entry, index, t))),
+      this.projectForm && !editingId ? this.projectFormRow(t) : null,
+    ].filter(Boolean);
+    return v_flex().gap(8)
+      .child(groupLabel("Projets", t, { count: entries.length, right: this.projectForm ? null : addButton }))
+      .child(rows.length
+        ? card("projects-list", rows, t)
+        : card("projects-empty", [emptyState("projects-none", ICONS.folder, "Aucun projet déclaré.",
+          "Un projet donne à « + Claude » le dépôt à ouvrir sur chaque machine, sa branche de base et son préfixe.", t)], t))
+      .child(div().pt(4).child(where))
+      .when(Boolean(this.saveError) && !this.projectForm, (el) => el.child(notice("projects-save-error", this.saveError, t.blocked, { icon: ICONS.alert })));
   }
 
   // "Cet ordinateur", then each machine: whose workspaces the section shows and edits.
   machinePicker(t) {
-    const chip = (machine) => {
-      const chosen = machine === this.machine;
-      const { writable } = this.machineReach(machine);
-      return h_flex().id(`ws-machine-${machine ?? "local"}`).h(26).px(10).gap(6).flex_none().items_center().rounded(6).border_1()
-        .border_color(chosen ? t.accent : t.border).bg(chosen ? t.selected : t.surface)
-        .text_size(12).text_color(chosen ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.chooseMachine(machine, cx))
-        .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none())
-        .child(machine ?? "Cet ordinateur")
-        .when(Boolean(machine), (el) => el.child(div().size(6).rounded(3).flex_none().bg(writable ? t.ansi2 : t.dim)));
-    };
-    return h_flex().gap(4).flex_wrap().children(this.machineChoices().map(chip));
+    const options = this.machineChoices().map((machine) => ({
+      id: machine ?? "",
+      label: machine ?? "Cet ordinateur",
+      icon: `mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`,
+      dot: machine ? (this.machineReach(machine).writable ? t.ansi2 : t.dim) : null,
+    }));
+    return h_flex().child(segmented("ws-machine", options, this.machine ?? "", t, (id, cx) => this.chooseMachine(id || null, cx)));
   }
 
   wslSection(t) {
@@ -668,100 +685,164 @@ export default class Settings extends View {
     const machine = machines().find((m) => m.name === name);
     const setup = shared(WSL_SETUP_KEY);
     const running = setup?.phase === "running";
-    const state = running ? ["Préparation de WSL… (installer sshd peut prendre quelques minutes)", t.muted]
+    const [stateText, stateTint] = running ? ["Préparation de WSL… (installer sshd peut prendre quelques minutes)", t.working]
       : setup?.phase === "failed" ? [`Préparation échouée : ${setup.error}`, t.blocked]
-      : machine ? [`Machine ${name} : ${machine.layout === "ready" ? "connectée" : machine.layout === "loading" ? "en connexion" : "hors ligne"}.`, t.dim]
-      : [`Machine ${name} absente.`, t.dim];
+      : machine ? [`Machine ${name} : ${machine.layout === "ready" ? "connectée" : machine.layout === "loading" ? "en connexion" : "hors ligne"}.`, machine.layout === "ready" ? t.ansi2 : t.muted]
+      : [`Machine ${name} absente.`, t.muted];
     const port = this.wslConfig.port ?? 2222;
     const prepares = [
       `un serveur OpenSSH dans la distribution${this.wslConfig.distro ? ` ${this.wslConfig.distro}` : " par défaut"}, installé en root, sur 127.0.0.1:${port} seulement et par clé seulement ;`,
       "la clé ~/.ssh/herdr_wsl_ed25519, sans phrase de passe (Herdr se connecte seul), acceptée depuis ce PC seulement ;",
       `une entrée « Host ${name} » dans ~/.ssh/config et la machine Herdr ${name}.`,
     ];
-    return v_flex().gap(14)
-      .when(!available, (el) => el.child(div().w_full().px(10).py(6).rounded(7).bg(t.raised).border_1().border_color(t.border)
-        .text_size(11.5).text_color(t.muted).child("WSL n'existe que sous Windows : l'option est inactive sur cet ordinateur.")))
-      .child(h_flex().gap(12).items_center().when(!available, (el) => el.opacity(0.5))
-        .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(13).font_medium().text_color(t.foreground).child("Travailler dans WSL"))
-          .child(div().w_full().text_size(11.5).text_color(t.muted)
-            .child("Ajoute une ligne WSL en bas de la barre latérale (état de la connexion, nouveau space, reconnexion), garde la distribution allumée, masque « This computer » tant qu'il n'a aucun space et envoie le + des Spaces vers WSL.")))
-        .child(available
-          ? this.toggle("wsl-enabled", on, t, (_e, cx) => this.setWslOption(!on, cx))
-          : h_flex().id("wsl-enabled").w(34).h(20).p(2).flex_none().rounded(10).bg(t.input).child(div().size(16).rounded(8).bg("#ffffff"))))
-      .when(on, (el) => el.child(h_flex().gap(10).items_center()
-        .child(div().flex_1().min_w(0).text_size(11.5).text_color(state[1]).child(state[0]))
-        .when(!running, (el) => el.child(this.textButton("wsl-setup", setup?.phase === "failed" ? "Réessayer" : "Préparer à nouveau", setup?.phase === "failed", t, (_e, cx) => this.startWslSetup(cx))))))
-      .child(v_flex().gap(4).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
-        .child(div().text_size(12).font_medium().text_color(t.foreground).child("À l'activation, si la machine n'existe pas, Herdr prépare :"))
-        .children(prepares.map((line) => div().w_full().text_size(11.5).text_color(t.muted).child(`· ${line}`)))
-        .child(div().w_full().pt(4).text_size(11.5).text_color(t.dim)
-          .child("Autre port, distribution ou nom : port, distro, machine dans benni/wsl.json, puis « Préparer à nouveau ». Pour remplacer les spaces PowerShell nus par des spaces WSL : \"redirect_local\": true dans ce fichier.")));
+    const statusRow = on ? h_flex().id("wsl-status").w_full().px(14).py(10).gap(10).items_center()
+      .child(running ? svg(SPINNER).size(14).flex_none().text_color(t.working).spin(900) : div().size(8).mx(3).flex_none().rounded_full().bg(stateTint))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).text_color(stateTint === t.ansi2 ? t.foreground : stateTint).child(stateText))
+      .when(!running, (el) => el.child(button("wsl-setup", setup?.phase === "failed" ? "Réessayer" : "Préparer à nouveau", setup?.phase === "failed" ? "primary" : "plain", t,
+        (cx) => this.startWslSetup(cx), { icon: ICONS.refresh }))) : null;
+    return v_flex().gap(16)
+      .when(!available, (el) => el.child(notice("wsl-unavailable", "WSL n'existe que sous Windows : l'option est inactive sur cet ordinateur.", t.muted, { icon: ICONS.alert })))
+      .child(card("wsl-option", [
+        settingRow("wsl-option-row", "Travailler dans WSL",
+          "Ajoute une ligne WSL en bas de la barre latérale (état de la connexion, nouveau space, reconnexion), garde la distribution allumée, masque « This computer » tant qu'il n'a aucun space et envoie le + des Spaces vers WSL.",
+          toggle("wsl-enabled", on, t, (cx) => this.setWslOption(!on, cx), { disabled: !available }), t, { dimmed: !available }),
+        statusRow,
+      ], t))
+      .child(v_flex().gap(6)
+        .child(groupLabel("À l'activation, si la machine n'existe pas, Herdr prépare :", t))
+        .child(card("wsl-prepares", prepares.map((line, index) => h_flex().id(`wsl-prepare-${index}`).w_full().px(14).py(9).gap(10).items_start()
+          .child(svg(ICONS.check).mt(2).size(12).flex_none().text_color(t.accent))
+          .child(div().flex_1().min_w(0).whitespace_normal().text_size(11.5).text_color(t.muted).child(line))), t)))
+      .child(div().w_full().whitespace_normal().text_size(11).text_color(t.dim)
+        .child("Autre port, distribution ou nom : port, distro, machine dans benni/wsl.json, puis « Préparer à nouveau ». Pour remplacer les spaces PowerShell nus par des spaces WSL : \"redirect_local\": true dans ce fichier."));
   }
 
   channelChoice(channel, title, detail, t) {
     const chosen = chosenChannel() === channel;
     const locked = this.update.phase === "installing";
-    return v_flex().id(`channel-${channel}`).flex_1().min_w(0).gap(3).p(10).rounded(8).border_1()
-      .border_color(chosen ? t.accent : t.border).bg(chosen ? t.selected : t.surface)
-      .when(!chosen && !locked, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.chooseChannel(channel, cx)))
+    return v_flex().id(`channel-${channel}`).flex_1().min_w(0).gap(6).p(12).rounded(10).border_1()
+      .border_color(chosen ? t.accent : t.border).bg(chosen ? withAlpha(t.accent, 0.06) : t.surface)
+      .when(!chosen && !locked, (el) => el.cursor_pointer().hover((s) => s.border_color(t.input).bg(t.hover)).on_click((_e, cx) => this.chooseChannel(channel, cx)))
       .when(locked && !chosen, (el) => el.opacity(0.5))
-      .child(h_flex().gap(6).items_center()
-        .child(div().text_size(13).font_medium().text_color(t.foreground).child(title))
-        .child(div().text_size(11).text_color(t.dim).child(CHANNEL_BRANCHES[channel])))
-      .child(div().w_full().text_size(11.5).text_color(t.muted).child(detail));
+      .child(h_flex().gap(8).items_center()
+        .child(h_flex().size(16).flex_none().items_center().justify_center().rounded_full().border_1().border_color(chosen ? t.accent : t.input)
+          .when(chosen, (el) => el.child(div().size(8).rounded_full().bg(t.accent))))
+        .child(div().text_size(13).font_semibold().text_color(t.foreground).child(title))
+        .child(div().flex_1())
+        .child(div().px(6).h(18).flex().items_center().rounded(5).bg(t.hover).font_family(MONO).text_size(10.5).text_color(t.muted).child(CHANNEL_BRANCHES[channel])))
+      .child(div().pl(24).w_full().whitespace_normal().text_size(11.5).text_color(t.muted).child(detail));
+  }
+
+  commitChip(label, commit, t, { highlighted = false } = {}) {
+    return h_flex().gap(5).items_center().text_size(11).text_color(t.dim)
+      .child(label)
+      .child(div().px(6).h(18).flex().items_center().rounded(5).font_family(MONO).text_size(10.5)
+        .bg(highlighted ? withAlpha(t.accent, 0.12) : t.hover).text_color(highlighted ? t.accent : t.muted).child(shortCommit(commit)));
   }
 
   updateSection(t) {
     const { phase, branch, installed, latest, error } = this.update;
-    const status = {
-      checking: ["Recherche d'une nouvelle version…", t.muted],
-      current: ["Le layout est à jour.", t.foreground],
-      outdated: ["Une nouvelle version est disponible.", t.accent],
-      unknown: ["Version installée inconnue : la mise à jour installera la dernière.", t.foreground],
-      error: [`Vérification impossible : ${error}`, t.blocked],
-      installing: ["Installation en cours…", t.muted],
-      failed: [`Échec de la mise à jour : ${error}`, t.blocked],
+    const [statusText, statusTint, statusIcon] = {
+      checking: ["Recherche d'une nouvelle version…", t.muted, null],
+      current: ["Le layout est à jour.", t.ansi2, ICONS.current],
+      outdated: ["Une nouvelle version est disponible.", t.accent, ICONS.outdated],
+      unknown: ["Version installée inconnue : la mise à jour installera la dernière.", t.muted, ICONS.alert],
+      error: [`Vérification impossible : ${error}`, t.blocked, ICONS.alert],
+      installing: ["Installation en cours…", t.working, null],
+      failed: [`Échec de la mise à jour : ${error}`, t.blocked, ICONS.alert],
     }[phase];
     const canInstall = ["outdated", "unknown", "failed"].includes(phase);
     const canCheck = ["current", "error", "unknown", "outdated", "failed"].includes(phase);
-    return v_flex().gap(14)
-      .child(h_flex().gap(8).items_stretch()
-        .child(this.channelChoice("stable", "Stable", "Les fonctionnalités terminées.", t))
-        .child(this.channelChoice("canary", "Canary", "Les modifications en cours, dès qu'elles sont poussées. Peut casser.", t)))
-      .child(div().w_full().text_size(11.5).text_color(t.muted)
-        .child(`Compare le layout installé à la branche ${branch} de ${LAYOUT_REPO.replace("https://", "")}. La mise à jour remplace le layout et ses mods ; les anciennes versions sont gardées dans backups/.`))
-      .child(v_flex().gap(4).p(12).rounded(8).border_1().border_color(t.border).bg(t.surface)
-        .child(div().text_size(13).font_medium().text_color(status[1]).child(status[0]))
-        .child(div().text_size(11.5).text_color(t.dim).child(`Installée : ${shortCommit(installed)} · Dernière : ${shortCommit(latest)}`)))
-      .child(h_flex().gap(8)
-        .when(canInstall, (el) => el.child(this.textButton("update-install", "Mettre à jour", true, t, (_e, cx) => this.installUpdate(cx))))
-        .when(canCheck, (el) => el.child(this.textButton("update-check", "Vérifier", false, t, (_e, cx) => { this.checkForUpdate(cx); cx.notify(); }))));
+    const statusMark = statusIcon ? tile(statusIcon, statusTint, { size: 36 })
+      : h_flex().size(36).flex_none().items_center().justify_center().rounded(10).bg(withAlpha(statusTint, 0.12)).text_color(statusTint)
+        .child(svg(SPINNER).size(16).spin(900));
+    return v_flex().gap(16)
+      .child(v_flex().gap(6)
+        .child(groupLabel("Canal", t))
+        .child(h_flex().gap(10).items_stretch()
+          .child(this.channelChoice("stable", "Stable", "Les fonctionnalités terminées.", t))
+          .child(this.channelChoice("canary", "Canary", "Les modifications en cours, dès qu'elles sont poussées. Peut casser.", t))))
+      .child(card("update-status", [
+        h_flex().id("update-status-row").w_full().p(14).gap(12).items_center()
+          .child(statusMark)
+          .child(v_flex().flex_1().min_w(0).gap(5)
+            .child(div().w_full().whitespace_normal().text_size(13).font_medium().text_color(phase === "current" ? t.foreground : statusTint).child(statusText))
+            .child(h_flex().gap(10).items_center().flex_wrap()
+              .child(this.commitChip("Installée", installed, t))
+              .child(svg(ICONS.chevronRight).size(11).text_color(t.dim))
+              .child(this.commitChip("Dernière", latest, t, { highlighted: phase === "outdated" })))),
+        canInstall || canCheck ? h_flex().id("update-actions").w_full().px(14).py(10).gap(8).items_center().bg(withAlpha(t.background, 0.4))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(`Branche ${branch}`))
+          .when(canCheck, (el) => el.child(button("update-check", "Vérifier", "plain", t, (cx) => { this.checkForUpdate(cx); cx.notify(); }, { icon: ICONS.refresh })))
+          .when(canInstall, (el) => el.child(button("update-install", "Mettre à jour", "primary", t, (cx) => this.installUpdate(cx), { icon: ICONS.outdated }))) : null,
+      ], t))
+      .child(div().w_full().whitespace_normal().text_size(11).text_color(t.dim)
+        .child(`Compare le layout installé à la branche ${branch} de ${LAYOUT_REPO.replace("https://", "")}. La mise à jour remplace le layout et ses mods ; les anciennes versions sont gardées dans backups/.`));
+  }
+
+  navItem(section, t) {
+    const on = this.section === section.id;
+    const hasUpdate = section.id === "update" && this.update.phase === "outdated";
+    return h_flex().id(`section-${section.id}`).h(32).px(10).gap(9).items_center().rounded(7).text_size(12.5)
+      .bg(on ? t.selected : withAlpha(t.selected, 0.0)).text_color(on ? t.foreground : t.muted)
+      .when(on, (el) => el.font_medium())
+      .when(!on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click((_e, cx) => { this.section = section.id; cx.notify(); })
+      .child(svg(section.icon).size(15).flex_none().text_color(on ? t.accent : t.dim))
+      .child(div().flex_1().min_w(0).truncate().child(section.label))
+      .when(hasUpdate, (el) => el.child(pill("1", t.accent)));
   }
 
   render() {
     const t = theme();
-    const nav = SECTIONS.map((s) => h_flex().id(`section-${s.id}`).h(30).px(10).gap(8).items_center().rounded(7)
-      .text_size(12.5).cursor_pointer()
-      .bg(this.section === s.id ? t.selected : t.popover).text_color(this.section === s.id ? t.foreground : t.muted)
-      .hover((el) => el.bg(t.hover))
-      .on_click((_e, cx) => { this.section = s.id; cx.notify(); })
-      .child(svg(s.icon).size(14)).child(div().flex_1().child(s.label))
-      .when(s.id === "update" && this.update.phase === "outdated", (el) => el.child(div().size(6).rounded(3).bg(t.accent))));
     const current = SECTIONS.find((s) => s.id === this.section);
+    const installed = this.update.installed;
     return h_flex().id("settings").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(t.popover).text_color(t.foreground)
-      .child(v_flex().w(170).flex_none().h_full().p(10).gap(2).border_r_1().border_color(t.border)
-        .child(div().px(10).pt(6).pb(10).text_size(11.5).text_color(t.dim).child("Réglages"))
-        .children(nav))
+      .child(v_flex().w(184).flex_none().h_full().px(10).pt(14).pb(12).gap(2).bg(withAlpha(t.background, 0.5)).border_r_1().border_color(t.border)
+        .child(h_flex().px(8).pb(14).gap(9).items_center()
+          .child(tile("mods/workspace-chrome/settings.svg", t.accent, { size: 26 }))
+          .child(v_flex().min_w(0)
+            .child(div().text_size(13).font_semibold().child("Réglages"))
+            .child(div().text_size(10.5).text_color(t.dim).child("Layout benni"))))
+        .children(SECTIONS.map((s) => this.navItem(s, t)))
+        .child(div().flex_1())
+        .child(h_flex().px(8).gap(6).items_center().text_size(10.5).text_color(t.dim)
+          .child(div().size(6).flex_none().rounded_full().bg(chosenChannel() === "canary" ? t.ansi3 : t.ansi2))
+          .child(chosenChannel() === "canary" ? "Canary" : "Stable")
+          .when(Boolean(installed), (el) => el.child(div().font_family(MONO).child(shortCommit(installed))))))
       .child(v_flex().flex_1().min_w(0).h_full()
-        .child(h_flex().px(20).pt(18).pb(14).items_center()
-          .child(div().flex_1().text_size(15).font_semibold().child(current.label))
-          .child(this.iconButton("settings-close", "mods/pane/close.svg", "Fermer (Esc)", t, () => closeOverlay(props().overlay))))
-        .child(v_flex().id("settings-body").flex_1().min_h(0).px(20).pb(20).overflow_y_scrollbar()
-          .when(this.section === "workspaces", (el) => el.child(this.workspacesSection(t)))
-          .when(this.section === "projects", (el) => el.child(this.projectsSection(t)))
-          .when(this.section === "wsl", (el) => el.child(this.wslSection(t)))
-          .when(this.section === "update", (el) => el.child(this.updateSection(t)))));
+        .child(h_flex().px(24).pt(20).pb(16).gap(12).items_start()
+          .child(v_flex().flex_1().min_w(0).gap(3)
+            .child(div().text_size(16).font_semibold().child(current.label))
+            .child(div().w_full().whitespace_normal().text_size(12).text_color(t.muted).child(current.summary)))
+          .child(iconButton("settings-close", "mods/pane/close.svg", "Fermer (Esc)", t, () => closeOverlay(props().overlay))))
+        .child(v_flex().id("settings-body").flex_1().min_h(0).px(24).pb(24).overflow_y_scrollbar()
+          .child(checking() ? this.checkViews(t) : this.sectionBody(this.section, t))));
+  }
+
+  sectionBody(section, t) {
+    if (section === "projects") return this.projectsSection(t);
+    if (section === "wsl") return this.wslSection(t);
+    if (section === "update") return this.updateSection(t);
+    return this.workspacesSection(t);
+  }
+
+  // Under `herdr-app check`: every section, then a project's confirmation, the project form and each update state.
+  checkViews(t) {
+    const views = SECTIONS.map((s) => this.sectionBody(s.id, t));
+    this.deletingProject = "hc-layout";
+    views.push(this.projectsSection(t));
+    this.deletingProject = null;
+    this.projectForm = this.sampleProjectForm;
+    views.push(this.projectsSection(t));
+    this.projectForm = null;
+    const update = this.update;
+    for (const phase of ["current", "outdated", "failed", "installing"]) {
+      this.update = { phase, branch: "main", installed: "0f97cdc1", latest: "20aca001", error: "install.sh a échoué (code 1)" };
+      views.push(this.updateSection(t));
+    }
+    this.update = update;
+    return v_flex().gap(24).children(views);
   }
 }

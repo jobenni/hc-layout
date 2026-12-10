@@ -2,17 +2,34 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Select, Popup } from "gpui-base";
 import { props, theme, pickFolder, exec, checking, nextCommand, machines } from "herdr";
 import { readStore, readAllStores, changeRoutines, changeRuns, syncStore, storeState, clockOf, blankRoutine, MODELS, EFFORTS, DEFAULT_KEPT_RUNS } from "./store.js";
-import { PRESETS, WEEKDAYS, INTERVAL_MAX_MINUTES, describeSchedule, scheduleError, normalizeSchedule, timesOf, nextRunOf, formatWhen, formatDuration, startOfMinute } from "./schedule.js";
+import { PRESETS, WEEKDAYS, INTERVAL_MAX_MINUTES, describeSchedule, scheduleError, normalizeSchedule, timesOf, nextRunOf, formatWhen, formatDay, formatClock, formatDuration, startOfMinute } from "./schedule.js";
 import { startRun, purgeOldRuns, focusRunTab, resumeInTab, closeRunTab, cleanWorktree, removeRunFiles } from "./runs.js";
 import { screenTarget } from "./scheduler.js";
+import { withAlpha, button, iconButton, toggle, segmented, pill, countPill, tile, notice, card, settingRow, groupLabel, emptyState } from "./kit.js";
 
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CLOSE = "mods/pane/close.svg";
 const BRANCH = "mods/workspace-chrome/git-branch.svg";
-const TRASH = "mods/workspace-chrome/x.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
-const PLUS = "mods/workspace-chrome/plus.svg";
+const ICONS = {
+  alert: "mods/benni-routines/icons/circle-alert.svg",
+  calendar: "mods/benni-routines/icons/calendar.svg",
+  clock: "mods/workspace-chrome/clock.svg",
+  done: "mods/benni-routines/icons/circle-check.svg",
+  failed: "mods/benni-routines/icons/circle-x.svg",
+  missed: "mods/benni-routines/icons/circle-slash.svg",
+  history: "mods/benni-routines/icons/history.svg",
+  open: "mods/benni-routines/icons/external-link.svg",
+  pen: "mods/benni-routines/icons/pen.svg",
+  play: "mods/benni-routines/icons/play.svg",
+  plus: "mods/benni-routines/icons/plus.svg",
+  sparkles: "mods/benni-routines/icons/sparkles.svg",
+  timer: "mods/benni-routines/icons/timer.svg",
+  trash: "mods/benni-routines/icons/trash.svg",
+};
+const MONO = "JetBrains Mono";
+const EFFORT_MOTION = { duration: 160, easing: "ease-out" };
 const EFFORT_LABEL_WIDTH = 52;
 const EFFORT_STOP_GAP = 60;
 const EFFORT_WIDTH = EFFORT_LABEL_WIDTH + EFFORT_STOP_GAP * 5;
@@ -353,92 +370,65 @@ export class RoutinesScreen {
   render(cx) {
     const t = theme();
     const { routines, runs } = readStore(this.machine);
+    return this.view(routines, runs, t);
+  }
+
+  view(routines, runs, t) {
     const { writable, why } = this.reach();
     return v_flex().id("routines-screen").size_full().bg(t.canvas).text_color(t.foreground).text_size(13)
       .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx))
-      .when(this.machineChoices().length > 1, (el) => el.child(h_flex().id("routines-header").h(42).flex_none().px(14).gap(10).items_center()
-        .bg(t.chrome).border_b(1).border_color(t.border)
-        .child(this.machinePicker(t))))
-      .when(!writable, (el) => el.child(div().flex_none().mx(8).mt(8).px(10).py(6).rounded(7).bg(t.ansi1 + "12").border_1().border_color(t.ansi1 + "55")
-        .text_size(11.5).text_color(t.ansi1).child(why)))
-      .child(h_flex().flex_1().min_h(0).p(8).gap(8).items_start()
+      .child(this.toolbar(routines, writable, t))
+      .when(!writable, (el) => el.child(div().flex_none().px(14).pt(12).child(notice("routines-read-only", why, t.ansi1, { icon: ICONS.alert }))))
+      .child(h_flex().flex_1().min_h(0).p(14).gap(14).items_start()
         .child(this.routineList(routines, runs, t))
         .child(this.editing ? this.editor(t) : this.history(routines, runs, t)));
   }
 
+  toolbar(routines, writable, t) {
+    const enabled = routines.filter((r) => r.enabled);
+    const machineClock = clockOf(this.machine);
+    const nextRuns = machineClock ? enabled.map((r) => nextRunOf(r.schedule, machineClock)).filter(Boolean) : [];
+    const soonest = nextRuns.length ? Math.min(...nextRuns) : null;
+    const summary = [
+      `${routines.length} routine${routines.length > 1 ? "s" : ""}`,
+      `${enabled.length} active${enabled.length > 1 ? "s" : ""}`,
+    ].join(" · ");
+    return h_flex().id("routines-header").h(52).flex_none().px(14).gap(12).items_center().bg(t.background).border_b(1).border_color(t.border)
+      .when(this.machineChoices().length > 1, (el) => el.child(this.machinePicker(t)))
+      .child(h_flex().flex_1().min_w(0).gap(10).items_center()
+        .child(div().flex_none().text_size(12).text_color(t.muted).child(summary))
+        .when(soonest !== null, (el) => el.child(h_flex().min_w(0).gap(5).items_center().text_size(12).text_color(t.dim)
+          .child(svg(ICONS.timer).size(12).flex_none())
+          .child(div().min_w(0).truncate().child(`Prochaine exécution ${formatWhen(soonest)}`)))))
+      .child(button("routine-new", "Nouvelle routine", "primary", t, (cx) => this.startEditing(null, cx), { icon: ICONS.plus, disabled: !writable }));
+  }
+
   machinePicker(t) {
-    const choices = this.machineChoices();
-    return h_flex().gap(4).items_center().children(choices.map((machine) => {
-      const chosen = machine === this.machine;
-      const connected = !machine || machines().find((m) => m.name === machine)?.layout === "ready";
-      return h_flex().id(`routines-machine-${machine ?? "local"}`).h(24).px(8).gap(5).flex_none().items_center().rounded(6).border_1()
-        .border_color(chosen ? t.accent : t.border).bg(chosen ? t.selected : t.surface)
-        .text_size(11.5).text_color(chosen ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.chooseMachine(machine, cx))
-        .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none())
-        .child(machine ?? "Cet ordinateur")
-        .when(Boolean(machine), (el) => el.child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim)));
+    const options = this.machineChoices().map((machine) => ({
+      id: machine ?? "",
+      label: machine ?? "Cet ordinateur",
+      icon: `mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`,
+      dot: machine ? (machines().find((m) => m.name === machine)?.layout === "ready" ? t.ansi2 : t.dim) : null,
     }));
-  }
-
-  card(id) {
-    const t = theme();
-    return v_flex().id(id).h_full().min_h(0).rounded(10).border_1().border_color(t.border).bg(t.background).overflow_hidden();
-  }
-
-  sectionTitle(text, t, count) {
-    return h_flex().gap(6).items_center().text_size(11.5).font_semibold().text_color(t.muted)
-      .child(div().child(text))
-      .when(count !== undefined, (el) => el.child(div().px(6).rounded(8).text_size(10.5).bg(t.accent + "26").text_color(t.accent).child(String(count))));
-  }
-
-  stepButton(id, label, tint, onPress, { disabled = false, tooltip = null } = {}) {
-    return div().id(id).h(20).px(8).flex().flex_none().items_center().rounded(5)
-      .text_size(11).font_medium().border_1().border_color(tint + "55").bg(tint + "1a").text_color(tint)
-      .when(disabled, (el) => el.opacity(0.5))
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(tint + "33")))
-      .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
-      .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onPress(cx); })
-      .child(label);
-  }
-
-  textButton(id, label, kind, onPress) {
-    const t = theme();
-    const look = {
-      primary: [t.solid, t.solid, t.solid_foreground],
-      danger: [t.ansi1, t.ansi1, "#ffffff"],
-      plain: [t.input, t.raised, t.foreground],
-    }[kind];
-    return h_flex().id(id).h(28).px(12).flex_none().items_center().rounded(7).border_1()
-      .border_color(look[0]).bg(look[1]).text_color(look[2]).text_size(12).font_medium()
-      .cursor_pointer().hover((s) => s.opacity(0.88)).on_click((_e, cx) => onPress(cx)).child(label);
-  }
-
-  toggle(id, on, onFlip, { disabled = false } = {}) {
-    const t = theme();
-    return h_flex().id(id).w(34).h(20).p(2).flex_none().rounded(10)
-      .bg(on ? t.accent : t.input).when(on, (el) => el.justify_end())
-      .when(disabled, (el) => el.opacity(0.4))
-      .when(!disabled, (el) => el.cursor_pointer())
-      .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) onFlip(cx); })
-      .child(div().size(16).rounded(8).bg("#ffffff"));
+    return segmented("routines-machine", options, this.machine ?? "", t, (id, cx) => this.chooseMachine(id || null, cx));
   }
 
   routineList(routines, runs, t) {
-    const all = h_flex().id("routine-filter-all").h(30).px(10).gap(8).items_center().rounded(7).cursor_pointer()
-      .bg(this.filter === null ? t.selected : t.background).text_color(this.filter === null ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover))
+    const all = this.filter === null;
+    const allRuns = h_flex().id("routine-filter-all").h(34).px(10).gap(9).flex_none().items_center().rounded(8)
+      .bg(all ? t.selected : withAlpha(t.selected, 0)).text_color(all ? t.foreground : t.muted)
+      .when(!all, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_click((_e, cx) => { this.filter = null; cx.notify(); })
-      .child(div().flex_1().text_size(12.5).child("Tous les runs"))
-      .child(div().text_size(11).text_color(t.dim).child(String(runs.length)));
-    return this.card("routine-list").w(LIST_WIDTH).flex_none()
-      .child(h_flex().flex_none().px(12).pt(12).pb(8).items_center()
-        .child(div().flex_1().child(this.sectionTitle("Routines", t, routines.length)))
-        .child(this.stepButton("routine-new", "+ Nouvelle routine", t.accent, (cx) => this.startEditing(null, cx))))
-      .child(div().flex_none().px(8).pb(6).child(all))
-      .child(v_flex().id("routine-cards").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(8).gap(6)
-        .when(routines.length === 0, (el) => el.child(div().px(6).py(10).text_size(12).text_color(t.dim)
-          .child("Aucune routine. Une routine lance Claude Code selon un planning, dans un onglet du space Routines.")))
+      .child(svg(ICONS.history).size(14).flex_none().text_color(all ? t.accent : t.dim))
+      .child(div().flex_1().text_size(12.5).when(all, (el) => el.font_medium()).child("Tous les runs"))
+      .child(countPill(runs.length, t));
+    return v_flex().id("routine-list").w(LIST_WIDTH).h_full().min_h(0).flex_none().gap(8)
+      .child(allRuns)
+      .child(div().px(2).pt(4).child(groupLabel("Routines", t, { count: routines.length })))
+      .child(v_flex().id("routine-cards").flex_1().min_h(0).overflow_y_scrollbar().pb(4).gap(8)
+        .when(routines.length === 0, (el) => el.child(card("routine-empty", [emptyState("routine-none", ICONS.calendar, "Aucune routine",
+          "Une routine lance Claude Code selon un planning, dans un onglet du space Routines.", t,
+          { action: button("routine-new-empty", "Nouvelle routine", "plain", t, (cx) => this.startEditing(null, cx), { icon: ICONS.plus, disabled: !this.reach().writable }) })], t)))
         .children(routines.map((routine) => this.routineCard(routine, runs, t))));
   }
 
@@ -447,49 +437,71 @@ export class RoutinesScreen {
     const isRunning = runs.some((r) => r.routine === routine.id && r.status === "running");
     const machineClock = clockOf(this.machine);
     const next = routine.enabled && machineClock ? nextRunOf(routine.schedule, machineClock) : null;
-    const tags = [routine.print ? "-p" : "interactif", routine.worktree ? "worktree" : null, MODELS.find((m) => m.id === routine.model)?.label].filter(Boolean);
+    const model = MODELS.find((m) => m.id === routine.model)?.label;
     const launching = this.busy.has(routine.id);
-    return v_flex().id(`routine-${routine.id}`).flex_none().p(10).gap(4).rounded(8).border_1()
-      .border_color(selected ? t.accent : t.border).bg(selected ? t.selected : t.surface)
+    const tint = isRunning ? t.working : routine.enabled ? t.accent : t.dim;
+    const mark = isRunning
+      ? h_flex().size(32).flex_none().items_center().justify_center().rounded(9).bg(withAlpha(t.working, 0.12)).child(svg(SPINNER).size(15).text_color(t.working).spin(900))
+      : tile(ICONS.calendar, tint, { size: 32 });
+    return v_flex().id(`routine-${routine.id}`).flex_none().rounded(10).border_1().overflow_hidden()
+      .border_color(selected ? t.accent : t.border).bg(selected ? withAlpha(t.accent, 0.06) : t.background)
       .cursor_pointer().hover((s) => s.border_color(selected ? t.accent : t.input))
       .on_click((_e, cx) => { this.filter = this.filter === routine.id ? null : routine.id; this.editing = null; cx.notify(); })
-      .child(h_flex().gap(7).items_center()
-        .when(isRunning, (el) => el.child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium()
-          .text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
-        .child(this.toggle(`routine-enabled-${routine.id}`, routine.enabled, (cx) => this.setEnabled(routine.id, !routine.enabled, cx))))
-      .when(Boolean(routine.description), (el) => el.child(div().text_size(11.5).text_color(t.muted).truncate().child(routine.description)))
-      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
-        .child(div().min_w(0).truncate().child(describeSchedule(routine.schedule)))
-        .child(div().flex_none().text_color(t.dim).child(`· ${tags.join(" · ")}`)))
-      .child(div().text_size(11).text_color(t.dim)
-        .child(!routine.enabled ? "Désactivée" : next ? `Prochaine exécution : ${formatWhen(next)}` : "Pas de prochaine exécution"))
-      .child(h_flex().pt(2).gap(6)
-        .child(this.stepButton(`routine-launch-${routine.id}`, launching ? "Lancement…" : "Lancer maintenant", t.accent,
-          (cx) => this.launchNow(routine, cx), { disabled: !routine.enabled || launching, tooltip: routine.enabled ? "Lancer un run hors planning" : "Routine désactivée" }))
-        .child(this.stepButton(`routine-edit-${routine.id}`, "Modifier", t.muted, (cx) => this.startEditing(routine, cx))));
+      .child(v_flex().p(12).gap(9)
+        .child(h_flex().gap(10).items_center()
+          .child(mark)
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(div().truncate().text_size(13).font_semibold().text_color(routine.enabled ? t.foreground : t.muted).child(routine.name))
+            .child(div().truncate().text_size(11.5).text_color(t.dim).child(routine.description || firstLine(routine.prompt))))
+          .child(toggle(`routine-enabled-${routine.id}`, routine.enabled, t, (cx) => this.setEnabled(routine.id, !routine.enabled, cx), { disabled: !this.reach().writable })))
+        .child(h_flex().gap(5).flex_wrap().items_center()
+          .child(h_flex().h(18).px(6).gap(4).flex_none().items_center().rounded(5).bg(t.hover).text_size(11).text_color(t.muted)
+            .child(svg(ICONS.clock).size(10).flex_none())
+            .child(describeSchedule(routine.schedule)))
+          .child(pill(routine.print ? "-p" : "interactif", t.muted))
+          .when(routine.worktree, (el) => el.child(pill("worktree", t.muted)))
+          .when(Boolean(model), (el) => el.child(pill(model, t.muted)))))
+      .child(h_flex().px(12).py(7).gap(8).items_center().border_t_1().border_color(t.border).bg(withAlpha(t.canvas, 0.5))
+        .child(h_flex().flex_1().min_w(0).gap(5).items_center().text_size(11).text_color(routine.enabled ? t.muted : t.dim)
+          .when(routine.enabled && Boolean(next), (el) => el.child(svg(ICONS.timer).size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(!routine.enabled ? "Désactivée" : next ? `Prochaine : ${formatWhen(next)}` : "Pas de prochaine exécution")))
+        .child(button(`routine-launch-${routine.id}`, launching ? "Lancement…" : "Lancer", "ghost", t, (cx) => this.launchNow(routine, cx),
+          { icon: ICONS.play, disabled: !routine.enabled || launching, tooltip: routine.enabled ? "Lancer un run hors planning" : "Routine désactivée" }))
+        .child(iconButton(`routine-edit-${routine.id}`, ICONS.pen, "Modifier", t, (cx) => this.startEditing(routine, cx), { disabled: !this.reach().writable })));
   }
 
   history(routines, runs, t) {
     const routine = routines.find((r) => r.id === this.filter);
     const shown = runs.filter((r) => !this.filter || r.routine === this.filter).sort((a, b) => b.startedAt - a.startedAt);
-    return this.card("routine-history").flex_1().min_w(0)
-      .child(h_flex().flex_none().px(14).pt(12).pb(8).gap(8).items_center()
-        .child(this.sectionTitle(routine ? `Historique · ${routine.name}` : "Historique · toutes les routines", t, shown.length)))
-      .when(Boolean(this.note), (el) => el.child(h_flex().id("routine-note").flex_none().mx(14).mb(6).gap(8).items_center()
-        .text_size(11.5).text_color(this.note.error ? t.ansi1 : t.ansi2)
-        .child(div().flex_1().min_w(0).child(this.note.text))
-        .child(div().id("routine-note-close").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.note = null; cx.notify(); }).child("×"))))
-      .child(v_flex().id("run-rows").flex_1().min_h(0).overflow_y_scrollbar().px(8).pb(8).gap(2)
-        .when(shown.length === 0, (el) => el.child(div().px(6).py(10).text_size(12).text_color(t.dim)
-          .child(routine ? "Aucun run pour cette routine." : "Aucun run.")))
-        .children(shown.map((record) => this.runRow(record, !routine, t))));
+    const days = [];
+    for (const record of shown) {
+      const day = formatDay(record.startedAt);
+      if (days[days.length - 1]?.day !== day) days.push({ day, records: [] });
+      days[days.length - 1].records.push(record);
+    }
+    return v_flex().id("routine-history").flex_1().min_w(0).h_full().min_h(0).rounded(12).border_1().border_color(t.border).bg(t.background).overflow_hidden()
+      .child(h_flex().flex_none().px(18).pt(14).pb(12).gap(10).items_center().border_b(1).border_color(t.border)
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(h_flex().gap(8).items_center()
+            .child(div().text_size(14).font_semibold().child("Historique"))
+            .child(countPill(shown.length, t)))
+          .child(div().truncate().text_size(11.5).text_color(t.dim).child(routine ? routine.name : "Toutes les routines")))
+        .when(Boolean(routine), (el) => el.child(button("routine-history-all", "Tous les runs", "ghost", t, (cx) => { this.filter = null; cx.notify(); }, { icon: ICONS.history }))))
+      .when(Boolean(this.note), (el) => el.child(h_flex().id("routine-note").flex_none().px(14).pt(10).gap(6).items_center()
+        .child(div().flex_1().min_w(0).child(notice("routine-note-text", this.note.text, this.note.error ? t.ansi1 : t.ansi2, { icon: this.note.error ? ICONS.alert : ICONS.done })))
+        .child(iconButton("routine-note-close", CLOSE, "Fermer", t, (cx) => { this.note = null; cx.notify(); }, { size: 22 }))))
+      .child(v_flex().id("run-rows").flex_1().min_h(0).overflow_y_scrollbar().px(10).pt(6).pb(12).gap(2)
+        .when(shown.length === 0, (el) => el.child(emptyState("run-none", ICONS.history, routine ? "Aucun run pour cette routine." : "Aucun run.",
+          routine ? "Lance-la maintenant, ou attends sa prochaine exécution." : "Les runs des routines s'afficheront ici, du plus récent au plus ancien.", t)))
+        .children(days.map(({ day, records }, index) => v_flex().id(`run-day-${index}`).flex_none().gap(2)
+          .child(div().px(8).pt(index ? 12 : 6).pb(4).child(groupLabel(day, t)))
+          .children(records.map((record) => this.runRow(record, !routine, t))))));
   }
 
   statusMark(record, t) {
-    if (record.status === "running") return svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900);
-    const glyph = { done: "✓", failed: "✗", missed: "⊘" }[record.status] ?? "·";
-    return div().w(12).flex_none().text_size(12).font_bold().text_color(statusColor(t, record.status)).child(glyph);
+    if (record.status === "running") return svg(SPINNER).size(15).flex_none().text_color(t.working).spin(900);
+    const icon = { done: ICONS.done, failed: ICONS.failed, missed: ICONS.missed }[record.status] ?? ICONS.missed;
+    return svg(icon).size(15).flex_none().text_color(statusColor(t, record.status));
   }
 
   runRow(record, showRoutineName, t) {
@@ -501,85 +513,81 @@ export class RoutinesScreen {
       ? `${record.missed > 1 ? `${record.missed} exécutions manquées` : "Exécution manquée"} : Herdr était fermé`
       : record.error || firstLine(record.summary) || (record.status === "running" ? "En cours…" : "");
     const highlighted = this.highlightedRun === record.id;
-    return v_flex().id(`run-${record.id}`).flex_none().px(8).py(6).gap(3).rounded(7)
+    return h_flex().id(`run-${record.id}`).flex_none().px(10).py(8).gap(11).items_start().rounded(8)
       .when(highlighted || expanded, (el) => el.bg(t.selected))
-      .when(record.status !== "missed", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .when(record.status !== "missed", (el) => el.cursor_pointer().hover((s) => s.bg(highlighted || expanded ? t.selected : t.hover)))
       .tooltip(record.status === "missed" ? "" : record.print ? "Voir le résultat" : "Aller à l'onglet du run")
       .on_click((_e, cx) => this.openRun(record, cx))
-      .child(h_flex().gap(8).items_center()
-        .child(this.statusMark(record, t))
-        .child(div().flex_none().text_size(12.5).font_medium().child(formatWhen(record.startedAt)))
-        .when(showRoutineName, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(record.routineName)))
-        .child(div().flex_none().text_size(11).text_color(statusColor(t, record.status)).child(STATUS_LABEL[record.status] ?? record.status))
-        .when(record.print, (el) => el.child(this.badge("-p", t)))
-        .when(record.manual, (el) => el.child(this.badge("manuel", t)))
-        .when(Boolean(record.worktree), (el) => el.child(h_flex().flex_none().gap(3).items_center().max_w(220).text_size(11).text_color(t.dim)
-          .child(svg(BRANCH).size(11).flex_none()).child(div().min_w(0).truncate().child(record.worktree.branch))))
-        .child(div().flex_1())
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(duration))
-        .child(h_flex().id(`run-delete-${record.id}`).size(22).flex_none().items_center().justify_center().rounded(5).text_color(t.dim)
-          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.ansi1)).tooltip("Supprimer ce run")
-          .on_click((_e, cx) => { cx.stop_propagation(); this.confirmingRunDelete = record.id; cx.notify(); })
-          .child(svg(TRASH).size(12))))
-      .when(Boolean(detail) && !expanded, (el) => el.child(div().pl(20).text_size(11.5).truncate()
-        .text_color(record.error ? t.ansi1 : t.muted).child(detail)))
-      .when(expanded, (el) => el.child(this.runDetail(record, t)))
-      .when(confirming, (el) => el.child(this.runDeleteConfirmation(record, t)));
-  }
-
-  badge(text, t) {
-    return div().flex_none().px(5).rounded(4).text_size(10.5).bg(t.raised).text_color(t.muted).child(text);
+      .child(div().id(`run-status-${record.id}`).pt(1).flex_none().tooltip(STATUS_LABEL[record.status] ?? record.status).child(this.statusMark(record, t)))
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(h_flex().h(18).gap(8).items_center()
+          .child(div().flex_none().text_size(12.5).font_semibold().child(formatClock(record.startedAt)))
+          .when(showRoutineName, (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(record.routineName)))
+          .when(record.status !== "done", (el) => el.child(pill(STATUS_LABEL[record.status] ?? record.status, statusColor(t, record.status))))
+          .when(record.print, (el) => el.child(pill("-p", t.muted)))
+          .when(record.manual, (el) => el.child(pill("manuel", t.muted)))
+          .when(Boolean(record.worktree), (el) => el.child(h_flex().flex_none().gap(3).items_center().max_w(220).text_size(11).text_color(t.dim)
+            .child(svg(BRANCH).size(11).flex_none()).child(div().min_w(0).truncate().child(record.worktree.branch))))
+          .child(div().flex_1())
+          .when(Boolean(duration), (el) => el.child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(duration)))
+          .child(iconButton(`run-delete-${record.id}`, ICONS.trash, "Supprimer ce run", t,
+            (cx) => { this.confirmingRunDelete = record.id; cx.notify(); }, { danger: true, size: 22 })))
+        .when(Boolean(detail) && !expanded, (el) => el.child(div().w_full().truncate().text_size(11.5)
+          .text_color(record.error ? t.ansi1 : t.muted).child(detail)))
+        .when(expanded, (el) => el.child(this.runDetail(record, t)))
+        .when(confirming, (el) => el.child(this.runDeleteConfirmation(record, t))));
   }
 
   runDetail(record, t) {
     const canResume = record.status !== "running" && Boolean(record.sessionId);
-    return v_flex().pl(20).pt(4).gap(8)
-      .when(Boolean(record.error), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(record.error)))
-      .child(v_flex().id(`run-summary-${record.id}`).p(10).rounded(6).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
+    return v_flex().pt(4).gap(8)
+      .when(Boolean(record.error), (el) => el.child(notice(`run-error-${record.id}`, record.error, t.ansi1, { icon: ICONS.alert })))
+      .child(v_flex().id(`run-summary-${record.id}`).px(14).py(12).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
         .on_click((_e, cx) => cx.stop_propagation())
         .child(record.summary
           ? TextView.markdown(`run-md-${record.id}`, record.summary).selectable(true)
           : div().text_color(t.dim).child(record.status === "running" ? "Claude travaille ; le résumé arrivera à la fin." : "Pas de résumé.")))
       .child(h_flex().gap(6)
-        .when(canResume, (el) => el.child(this.stepButton(`run-resume-${record.id}`, "Ouvrir", t.accent, (cx) => this.resume(record, cx),
-          { tooltip: `claude --resume ${record.sessionId} dans l'onglet du run` })))
-        .child(this.stepButton(`run-tab-${record.id}`, "Voir l'onglet", t.muted, (cx) => this.goToTab(record, cx))));
+        .when(canResume, (el) => el.child(button(`run-resume-${record.id}`, "Ouvrir", "primary", t, (cx) => this.resume(record, cx),
+          { icon: ICONS.open, tooltip: `claude --resume ${record.sessionId} dans l'onglet du run` })))
+        .child(button(`run-tab-${record.id}`, "Voir l'onglet", "plain", t, (cx) => this.goToTab(record, cx))));
   }
 
   runDeleteConfirmation(record, t) {
-    return v_flex().id(`run-confirm-${record.id}`).mt(4).p(8).gap(6).rounded(6).bg(t.background).border_1().border_color(t.ansi1 + "55").text_size(12)
+    return v_flex().id(`run-confirm-${record.id}`).mt(6).p(12).gap(8).rounded(8).bg(withAlpha(t.ansi1, 0.06)).border_1().border_color(withAlpha(t.ansi1, 0.3)).text_size(12)
       .on_click((_e, cx) => cx.stop_propagation())
-      .child(div().child(record.status === "running" ? "Supprimer ce run ? Son onglet sera fermé et Claude arrêté." : "Supprimer ce run ? Son onglet sera fermé."))
-      .when(Boolean(record.worktree), (el) => el.child(div().text_size(11).text_color(t.muted)
+      .child(div().whitespace_normal().font_medium().child(record.status === "running" ? "Supprimer ce run ? Son onglet sera fermé et Claude arrêté." : "Supprimer ce run ? Son onglet sera fermé."))
+      .when(Boolean(record.worktree), (el) => el.child(div().whitespace_normal().text_size(11).text_color(t.muted)
         .child(`Worktree ${record.worktree.branch} : il ne sera nettoyé que sans modification non commitée ni commit absent de origin.`)))
-      .child(h_flex().gap(6)
-        .when(Boolean(record.worktree), (el) => el.child(this.textButton(`run-delete-clean-${record.id}`, "Supprimer et nettoyer le worktree", "danger", (cx) => this.deleteRun(record, true, cx))))
-        .child(this.textButton(`run-delete-only-${record.id}`, record.worktree ? "Supprimer, garder le worktree" : "Supprimer", record.worktree ? "plain" : "danger", (cx) => this.deleteRun(record, false, cx)))
-        .child(this.textButton(`run-delete-cancel-${record.id}`, "Annuler", "plain", (cx) => { this.confirmingRunDelete = null; cx.notify(); })));
+      .child(h_flex().gap(6).flex_wrap()
+        .when(Boolean(record.worktree), (el) => el.child(button(`run-delete-clean-${record.id}`, "Supprimer et nettoyer le worktree", "danger", t, (cx) => this.deleteRun(record, true, cx))))
+        .child(button(`run-delete-only-${record.id}`, record.worktree ? "Supprimer, garder le worktree" : "Supprimer", record.worktree ? "plain" : "danger", t, (cx) => this.deleteRun(record, false, cx)))
+        .child(button(`run-delete-cancel-${record.id}`, "Annuler", "plain", t, (cx) => { this.confirmingRunDelete = null; cx.notify(); })));
   }
 
   // --- Editor ----------------------------------------------------------------------------------
 
   field(label, child, hint) {
     const t = theme();
-    return v_flex().gap(5)
+    return v_flex().gap(6)
       .child(div().text_size(11.5).font_semibold().text_color(t.muted).child(label))
       .child(child)
-      .when(Boolean(hint), (el) => el.child(div().text_size(11).text_color(t.dim).child(hint)));
+      .when(Boolean(hint), (el) => el.child(div().whitespace_normal().text_size(11).text_color(t.dim).child(hint)));
   }
 
   input(state, t, width) {
-    const el = Input.new(state).h(30).px(10).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
+    const el = Input.new(state).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.surface).text_size(12.5).text_color(t.foreground);
     return width ? el.w(width).flex_none() : el.flex_1();
   }
 
   chips(idPrefix, options, chosen, onPick) {
     const t = theme();
-    return h_flex().gap(4).flex_wrap().children(options.map((option) => {
+    return h_flex().gap(6).flex_wrap().children(options.map((option) => {
       const on = option.id === chosen;
-      return h_flex().id(`${idPrefix}-${option.id || "default"}`).h(26).px(10).flex_none().items_center().rounded(6).border_1()
-        .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.surface).text_size(12)
-        .text_color(on ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover))
+      return h_flex().id(`${idPrefix}-${option.id || "default"}`).h(28).px(12).flex_none().items_center().rounded_full().border_1()
+        .border_color(on ? t.accent : t.border).bg(on ? withAlpha(t.accent, 0.12) : t.surface).text_size(12)
+        .text_color(on ? t.foreground : t.muted).when(on, (el) => el.font_medium())
+        .when(!on, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .on_click((_e, cx) => { onPick(option.id); cx.notify(); })
         .child(option.label);
     }));
@@ -587,28 +595,21 @@ export class RoutinesScreen {
 
   optionRow(id, label, hint, on, onFlip, disabled = false) {
     const t = theme();
-    return h_flex().gap(10).items_center()
-      .child(this.toggle(id, on, (cx) => { onFlip(); cx.notify(); }, { disabled }))
-      .child(v_flex().flex_1().min_w(0)
-        .child(div().text_size(12.5).text_color(disabled ? t.dim : t.foreground).child(label))
-        .child(div().text_size(11).text_color(t.dim).child(hint)));
+    return settingRow(`${id}-row`, label, hint, toggle(id, on, t, (cx) => { onFlip(); cx.notify(); }, { disabled }), t, { dimmed: disabled });
   }
 
   timesRow(t) {
     const removable = this.timeInputs.length > 1;
     return h_flex().gap(6).items_center().flex_wrap().text_size(12).text_color(t.muted).child("à")
-      .children(this.timeInputs.map((input, index) => h_flex().h(30).flex_none().items_center().rounded(7).border_1().border_color(t.input).bg(t.background)
-        .child(Input.new(input).w(54).h_full().pl(10).text_size(12.5).text_color(t.foreground))
+      .children(this.timeInputs.map((input, index) => h_flex().h(32).flex_none().items_center().rounded(8).border_1().border_color(t.input).bg(t.surface)
+        .child(Input.new(input).w(54).h_full().pl(10).font_family(MONO).text_size(12.5).text_color(t.foreground))
         .child(removable
-          ? h_flex().id(`schedule-time-remove-${index}`).size(22).mr(3).items_center().justify_center().rounded(5).text_color(t.dim)
+          ? h_flex().id(`schedule-time-remove-${index}`).size(22).mr(4).items_center().justify_center().rounded(5).text_color(t.dim)
             .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.ansi1)).tooltip("Retirer cette heure")
             .on_click((_e, cx) => this.removeTime(index, cx))
             .child(svg(CLOSE).size(9))
           : div().w(10))))
-      .child(h_flex().id("schedule-time-add").h(30).px(9).gap(5).flex_none().items_center().rounded(7).border_1().border_color(t.border)
-        .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => this.addTime(cx))
-        .child(svg(PLUS).size(11)).child("heure"));
+      .child(button("schedule-time-add", "heure", "plain", t, (cx) => this.addTime(cx), { icon: ICONS.plus }));
   }
 
   scheduleEditor(t) {
@@ -618,21 +619,23 @@ export class RoutinesScreen {
     const machineClock = clockOf(this.machine);
     const next = problem || !machineClock ? null : nextRunOf(schedule, machineClock);
     const muted = () => h_flex().gap(8).items_center().text_size(12).text_color(t.muted);
-    return v_flex().gap(8)
+    return v_flex().gap(14)
       .child(this.chips("schedule-kind", PRESETS, schedule.kind, (kind) => { draft.schedule.kind = kind; }))
-      .when(schedule.kind === "interval", (el) => el.child(v_flex().gap(4)
+      .when(schedule.kind === "interval", (el) => el.child(v_flex().gap(6)
         .child(muted().child("toutes les").child(this.input(this.everyInput, t, 64)).child("minutes"))
         .child(div().text_size(11).text_color(t.dim).child(`Comptées depuis minuit, de 1 à ${INTERVAL_MAX_MINUTES}.`))))
       .when(schedule.kind === "hourly", (el) => el.child(muted().child("à la minute").child(this.input(this.minuteInput, t, 60))))
       .when(schedule.kind === "daily" || schedule.kind === "weekdays", (el) => el.child(this.timesRow(t)))
-      .when(schedule.kind === "weekly", (el) => el.child(v_flex().gap(8)
-        .child(this.chips("schedule-day", WEEKDAYS.map((d) => ({ id: d.day, label: d.short })), Number(schedule.weekday), (day) => { draft.schedule.weekday = day; }))
+      .when(schedule.kind === "weekly", (el) => el.child(v_flex().gap(10)
+        .child(h_flex().child(segmented("schedule-day", WEEKDAYS.map((d) => ({ id: d.day, label: d.short, tooltip: d.long })), Number(schedule.weekday), t,
+          (day, cx) => { draft.schedule.weekday = day; cx.notify(); })))
         .child(this.timesRow(t))))
-      .when(schedule.kind === "cron", (el) => el.child(v_flex().gap(4)
-        .child(h_flex().child(this.input(this.cronInput, t)))
+      .when(schedule.kind === "cron", (el) => el.child(v_flex().gap(6)
+        .child(h_flex().child(this.input(this.cronInput, t).font_family(MONO)))
         .child(div().text_size(11).text_color(t.dim).child("5 champs : minute heure jour mois jour-de-semaine. « * * * * * » : chaque minute."))))
-      .child(div().text_size(11.5).text_color(problem ? t.ansi1 : t.accent)
-        .child(problem ? `Planification invalide : ${problem}` : next ? `Prochaine exécution : ${formatWhen(next)}` : "Aucune exécution dans les 5 ans"));
+      .child(problem
+        ? notice("schedule-problem", `Planification invalide : ${problem}`, t.ansi1, { icon: ICONS.alert })
+        : notice("schedule-next", next ? `Prochaine exécution : ${formatWhen(next)}` : "Aucune exécution dans les 5 ans", next ? t.accent : t.muted, { icon: ICONS.timer }));
   }
 
   openModelMenu(draft) {
@@ -672,13 +675,14 @@ export class RoutinesScreen {
   modelSelect(t, draft) {
     const menu = this.modelMenu;
     const chosen = MODELS.find((m) => m.id === draft.model);
-    const trigger = h_flex().id("editor-model-trigger").h(30).w(170).px(10).gap(8).items_center().rounded(7).border_1()
-      .border_color(menu.open ? t.accent : t.input).bg(t.background).cursor_pointer().hover((s) => s.bg(t.hover))
+    const trigger = h_flex().id("editor-model-trigger").h(32).w(170).px(10).gap(8).items_center().rounded(8).border_1()
+      .border_color(menu.open ? t.accent : t.input).bg(t.surface).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); this.toggleModelMenu(draft, cx); })
+      .child(svg(ICONS.sparkles).size(12).flex_none().text_color(chosen ? t.accent : t.dim))
       .child(div().flex_1().text_size(12.5).text_color(chosen ? t.foreground : t.dim).child(chosen?.label ?? draft.model ?? "Choisir"))
       .child(svg(CHEVRON_DOWN).size(12).text_color(t.dim));
     const list = v_flex().id("editor-model-list").role("list_box").track_focus(menu.list).on_key_down((e, cx) => this.onModelMenuKey(draft, e, cx))
-      .w(170).mt(4).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.surface).shadow_lg()
+      .w(170).mt(4).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg()
       .children(MODELS.map((model, index) => h_flex().id(`editor-model-${model.id}`).role("list_box_option").h(28).px(8).gap(8).items_center().rounded(6)
         .when(index === menu.highlighted, (el) => el.bg(t.hover).aria_active_descendant())
         .text_size(12.5).text_color(model.id === draft.model ? t.foreground : t.muted).cursor_pointer()
@@ -709,11 +713,13 @@ export class RoutinesScreen {
     const grooveTop = (EFFORT_TRACK_HEIGHT - EFFORT_GROOVE) / 2;
     const track = div().relative().w_full().h(EFFORT_TRACK_HEIGHT)
       .child(div().absolute().left(stopX(0)).w(stopX(EFFORTS.length - 1) - stopX(0)).top(grooveTop).h(EFFORT_GROOVE).rounded(EFFORT_GROOVE / 2).bg(t.border))
-      .child(div().absolute().left(stopX(0)).w(stopX(level) - stopX(0)).top(grooveTop).h(EFFORT_GROOVE).rounded(EFFORT_GROOVE / 2).bg(color))
+      .child(div().id("editor-effort-fill").absolute().left(stopX(0)).w(stopX(level) - stopX(0)).top(grooveTop).h(EFFORT_GROOVE).rounded(EFFORT_GROOVE / 2).bg(color)
+        .transition("width", EFFORT_MOTION))
       .children(EFFORTS.map((_option, i) => div().absolute().left(stopX(i) - EFFORT_DOT / 2).top((EFFORT_TRACK_HEIGHT - EFFORT_DOT) / 2)
         .size(EFFORT_DOT).rounded(EFFORT_DOT / 2).bg(i <= level ? t.background : t.dim)))
-      .child(div().absolute().left(stopX(level) - EFFORT_THUMB / 2).top((EFFORT_TRACK_HEIGHT - EFFORT_THUMB) / 2)
-        .size(EFFORT_THUMB).rounded(EFFORT_THUMB / 2).bg(t.background).border_2().border_color(color).shadow_sm());
+      .child(div().id("editor-effort-thumb").absolute().left(stopX(level) - EFFORT_THUMB / 2).top((EFFORT_TRACK_HEIGHT - EFFORT_THUMB) / 2)
+        .size(EFFORT_THUMB).rounded(EFFORT_THUMB / 2).bg(t.background).border_2().border_color(color).shadow_sm()
+        .transition("left", EFFORT_MOTION));
     return v_flex().id("editor-effort").w(EFFORT_WIDTH).gap(2).cursor_pointer()
       .on_mouse_down("left", (e, cx) => { this.draggingEffort = true; this.pointEffort(e.local_position?.x, cx); })
       .on_mouse_move((e, cx) => {
@@ -730,63 +736,106 @@ export class RoutinesScreen {
         .child(option.label))));
   }
 
-
   editorTabs(t) {
-    return h_flex().flex_none().px(20).gap(18).border_b_1().border_color(t.border).children(EDITOR_TABS.map((tab) => {
+    return h_flex().flex_none().px(20).gap(20).border_b_1().border_color(t.border).children(EDITOR_TABS.map((tab) => {
       const on = tab.id === this.editing.tab;
-      return div().id(`editor-tab-${tab.id}`).h(32).flex_none().flex().items_center().border_b_2().border_color(on ? t.accent : t.accent + "00")
-        .text_size(12.5).when(on, (el) => el.font_medium()).text_color(on ? t.foreground : t.muted).cursor_pointer()
+      return div().id(`editor-tab-${tab.id}`).h(36).flex_none().flex().items_center().border_b_2().border_color(on ? t.accent : withAlpha(t.accent, 0))
+        .text_size(12.5).when(on, (el) => el.font_semibold()).text_color(on ? t.foreground : t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { this.editing.tab = tab.id; cx.notify(); })
         .child(tab.label);
     }));
   }
 
+  editorFooter(draft, isNew, t) {
+    if (this.confirmingRoutineDelete) {
+      return h_flex().flex_none().px(20).py(12).gap(8).items_center().border_t_1().border_color(t.border).bg(withAlpha(t.ansi1, 0.06))
+        .child(svg(ICONS.trash).size(14).flex_none().text_color(t.ansi1))
+        .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).child(`Supprimer la routine « ${draft.name} » ? Ses runs restent dans l'historique.`))
+        .child(button("editor-delete-cancel", "Annuler", "plain", t, (cx) => { this.confirmingRoutineDelete = false; cx.notify(); }))
+        .child(button("editor-delete-confirm", "Supprimer", "danger", t, (cx) => this.deleteRoutine(draft.id, cx)));
+    }
+    return h_flex().flex_none().px(20).py(12).gap(8).items_center().border_t_1().border_color(t.border).bg(t.surface)
+      .when(!isNew, (el) => el.child(button("editor-delete", "Supprimer la routine", "ghost", t, (cx) => { this.confirmingRoutineDelete = true; cx.notify(); }, { icon: ICONS.trash })))
+      .child(div().flex_1())
+      .child(button("editor-cancel", "Annuler", "plain", t, (cx) => { this.editing = null; this.handle.focus(); cx.notify(); }))
+      .child(button("editor-save", "Enregistrer", "primary", t, (cx) => this.saveDraft(cx), { icon: CHECK }));
+  }
+
   editor(t) {
     const { draft, isNew } = this.editing;
-    return this.card("routine-editor").flex_1().min_w(0)
-      .child(h_flex().flex_none().px(20).pt(16).pb(10).items_center()
-        .child(div().flex_1().text_size(15).font_semibold().truncate().child(isNew ? "Nouvelle routine" : `Modifier « ${draft.name} »`))
-        .child(h_flex().id("editor-close").size(26).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
-          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Annuler")
-          .on_click((_e, cx) => { this.editing = null; this.handle.focus(); cx.notify(); })
-          .child(svg(CLOSE).size(12))))
+    return v_flex().id("routine-editor").flex_1().min_w(0).h_full().min_h(0).rounded(12).border_1().border_color(t.border).bg(t.background).overflow_hidden()
+      .child(h_flex().flex_none().px(20).pt(16).pb(12).gap(12).items_center()
+        .child(tile(isNew ? ICONS.plus : ICONS.pen, t.accent, { size: 32 }))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().truncate().text_size(15).font_semibold().child(isNew ? "Nouvelle routine" : `Modifier « ${draft.name} »`))
+          .child(div().truncate().text_size(11.5).text_color(t.dim).child(this.machine ? `Sur ${this.machine}` : "Sur cet ordinateur")))
+        .child(iconButton("editor-close", CLOSE, "Annuler", t, (cx) => { this.editing = null; this.handle.focus(); cx.notify(); })))
       .child(this.editorTabs(t))
-      .child(v_flex().id("editor-body").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(16).gap(16)
+      .child(v_flex().id("editor-body").flex_1().min_h(0).overflow_y_scrollbar().px(20).py(18).gap(18)
         .when(this.editing.tab === "general", (el) => el
           .child(h_flex().gap(12)
             .child(div().flex_1().child(this.field("Nom", h_flex().child(this.input(this.nameInput, t)))))
             .child(div().flex_1().child(this.field("Description", h_flex().child(this.input(this.descriptionInput, t))))))
-          .child(this.field("Prompt", Textarea.new(this.promptInput).w_full().px(10).py(8).rounded(7).border_1().border_color(t.input)
-            .bg(t.background).text_size(12.5).text_color(t.foreground)))
+          .child(this.field("Prompt", Textarea.new(this.promptInput).w_full().px(12).py(10).rounded(8).border_1().border_color(t.input)
+            .bg(t.surface).text_size(12.5).text_color(t.foreground)))
           .child(this.field(this.machine ? `Répertoire sur ${this.machine}` : "Répertoire", h_flex().gap(6).child(this.input(this.folderInput, t))
             // The system's folder picker only sees this computer: another machine's folder is typed, then checked there.
-            .when(!this.machine, (el) => el.child(this.textButton("editor-pick-folder", "Choisir…", "plain", (cx) => this.chooseFolder(cx)))),
+            .when(!this.machine, (el) => el.child(button("editor-pick-folder", "Choisir…", "plain", t, (cx) => this.chooseFolder(cx)))),
             draft.worktree ? "Chaque run part d'un nouveau worktree de ce dépôt, sur une branche routine-…" : "La session tourne dans ce répertoire tel quel."))
-          .child(h_flex().gap(24).items_start()
+          .child(h_flex().gap(28).items_start().flex_wrap()
             .child(this.field("Modèle", this.modelSelect(t, draft)))
             .child(this.field("Effort", this.effortPicker(t), "« Défaut » laisse --effort de côté."))))
         .when(this.editing.tab === "schedule", (el) => el.child(this.field("Planification", this.scheduleEditor(t))))
         .when(this.editing.tab === "options", (el) => el
-          .child(this.field("Options", v_flex().gap(10)
-            .child(this.optionRow("editor-worktree", "Worktree", "Un nouveau worktree par run, basé sur origin/HEAD.", draft.worktree, () => { draft.worktree = !draft.worktree; }))
-            .child(this.optionRow("editor-print", "Mode -p", "claude -p : non interactif, cet écran lit sa sortie ; « Ouvrir » reprend la conversation.", draft.print, () => { draft.print = !draft.print; }))
-            .child(this.optionRow("editor-toast", "Toast à la fin", "Une notification Herdr quand le run se termine ou échoue.", draft.toast, () => { draft.toast = !draft.toast; }))
-            .child(this.optionRow("editor-push", "Push Claude",
+          .child(card("editor-options", [
+            this.optionRow("editor-worktree", "Worktree", "Un nouveau worktree par run, basé sur origin/HEAD.", draft.worktree, () => { draft.worktree = !draft.worktree; }),
+            this.optionRow("editor-print", "Mode -p", "claude -p : non interactif, cet écran lit sa sortie ; « Ouvrir » reprend la conversation.", draft.print, () => { draft.print = !draft.print; }),
+            this.optionRow("editor-toast", "Toast à la fin", "Une notification Herdr quand le run se termine ou échoue.", draft.toast, () => { draft.toast = !draft.toast; }),
+            this.optionRow("editor-push", "Push Claude",
               draft.print ? "Nécessite le mode interactif (Remote Control)." : "Lance Claude avec Remote Control et lui demande un push de résumé sur le téléphone à la fin.",
-              draft.push && !draft.print, () => { draft.push = !draft.push; }, draft.print))))
+              draft.push && !draft.print, () => { draft.push = !draft.push; }, draft.print),
+          ], t))
           .child(this.field("Runs gardés", h_flex().child(this.input(this.keepInput, t, 70)), "Au-delà, le plus ancien est purgé : onglet fermé, entrée retirée, worktree nettoyé s'il est propre.")))
-        .when(Boolean(this.formError), (el) => el.child(div().text_size(12).text_color(t.ansi1).child(this.formError)))
-        .child(this.confirmingRoutineDelete
-          ? v_flex().p(8).gap(6).rounded(6).border_1().border_color(t.ansi1 + "55").text_size(12)
-            .child(div().child(`Supprimer la routine « ${draft.name} » ? Ses runs restent dans l'historique.`))
-            .child(h_flex().gap(6)
-              .child(this.textButton("editor-delete-confirm", "Supprimer", "danger", (cx) => this.deleteRoutine(draft.id, cx)))
-              .child(this.textButton("editor-delete-cancel", "Annuler", "plain", (cx) => { this.confirmingRoutineDelete = false; cx.notify(); })))
-          : h_flex().gap(8).items_center()
-            .child(this.textButton("editor-save", "Enregistrer", "primary", (cx) => this.saveDraft(cx)))
-            .child(this.textButton("editor-cancel", "Annuler", "plain", (cx) => { this.editing = null; this.handle.focus(); cx.notify(); }))
-            .child(div().flex_1())
-            .when(!isNew, (el) => el.child(this.textButton("editor-delete", "Supprimer la routine", "plain", (cx) => { this.confirmingRoutineDelete = true; cx.notify(); })))));
+        .when(Boolean(this.formError), (el) => el.child(notice("editor-error", this.formError, t.ansi1, { icon: ICONS.alert }))))
+      .child(this.editorFooter(draft, isNew, t));
+  }
+
+  // Under `herdr-app check`: the list with its history (a run open, another being deleted), each editor tab, and the empty screen.
+  checkViews(t) {
+    const now = Date.now();
+    const routines = [
+      { ...blankRoutine(), id: "rt-a", name: "Revue des dépendances", description: "Met à jour les paquets", prompt: "Revois les dépendances", folder: "/repo", worktree: true, model: "opus" },
+      { ...blankRoutine(), id: "rt-b", name: "Digest", prompt: "Résume la journée", folder: "/repo", print: true, enabled: false },
+    ];
+    const runs = [
+      { id: "run-1", routine: "rt-a", routineName: "Revue des dépendances", status: "running", startedAt: now - 60000, print: false, manual: true, worktree: { branch: "routine-revue-20261210-0900", path: "/wt" } },
+      { id: "run-2", routine: "rt-b", routineName: "Digest", status: "done", startedAt: now - 86400000, endedAt: now - 86380000, print: true, summary: "## Résumé\nTout va bien.", sessionId: "s1" },
+      { id: "run-3", routine: "rt-a", routineName: "Revue des dépendances", status: "failed", startedAt: now - 2 * 86400000, endedAt: now - 2 * 86400000 + 5000, error: "Répertoire introuvable" },
+      { id: "run-4", routine: "rt-b", routineName: "Digest", status: "missed", startedAt: now - 3 * 86400000, missed: 2 },
+    ];
+    const views = [];
+    this.expandedRun = "run-2";
+    this.confirmingRunDelete = "run-1";
+    this.note = { text: "Worktree et branche routine-x supprimés.", error: false };
+    views.push(this.view(routines, runs, t));
+    this.expandedRun = null;
+    this.confirmingRunDelete = null;
+    this.note = null;
+    for (const tab of EDITOR_TABS) {
+      this.editing = { draft: routines[0], isNew: false, tab: tab.id };
+      this.formError = tab.id === "options" ? "Écris le prompt." : "";
+      views.push(this.view(routines, runs, t));
+    }
+    this.editing = { draft: { ...routines[0], schedule: { ...routines[0].schedule, kind: "weekly" } }, isNew: true, tab: "schedule" };
+    this.confirmingRoutineDelete = true;
+    views.push(this.view(routines, runs, t));
+    this.editing = null;
+    this.confirmingRoutineDelete = false;
+    this.filter = "rt-a";
+    views.push(this.view(routines, [], t));
+    this.filter = null;
+    views.push(this.view([], [], t));
+    return v_flex().w(1100).children(views.map((view) => div().h(720).flex_none().child(view)));
   }
 }
