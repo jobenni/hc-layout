@@ -48,3 +48,17 @@ test("a bundle cut short is an error, not missing files", () => {
   assert.throws(() => parseBundle("@0\n|titre\n", paths));
   assert.throws(() => parseBundle("", paths));
 });
+
+test("a bundle reads every line of a file holding bytes that are not UTF-8", () => {
+  const folder = mkdtempSync(join(tmpdir(), "cockpit-bundle-"));
+  const broken = join(folder, "coupé.md");
+  const next = join(folder, "suivant.md");
+  writeFileSync(broken, Buffer.from([0x61, 0x76, 0x61, 0x6e, 0x74, 0x0a, 0xc3, 0x0a, 0x61, 0x70, 0x72, 0xc3, 0xa8, 0x73, 0x0a]));
+  writeFileSync(next, "ok\n");
+  const paths = [broken, next];
+
+  const files = parseBundle(readThroughShell(paths), paths);
+
+  assert.equal(files[broken], "avant\n�\naprès\n");
+  assert.equal(files[next], "ok\n");
+});

@@ -3,7 +3,8 @@
 // then parseBundle(stdout, paths). Each file comes as a header line, `@<index>` when it is there
 // (followed by its lines, each behind a `|`, so no line of a file can pass for a header) or
 // `!<index>` when it is not, and the output ends with `=end`. Only the first MAX_FILE_BYTES of a
-// file are read, and a file always comes back ending with a newline.
+// file are read, and a file always comes back ending with a newline. `sed` runs under LC_ALL=C:
+// in a UTF-8 locale, macOS sed stops at the first byte that is not UTF-8 (a file cut mid-character).
 
 const MAX_FILE_BYTES = 65536;
 
@@ -11,7 +12,7 @@ export const bundleScript = `index=0
 for path in "$@"; do
   if [ -f "$path" ] && [ -r "$path" ]; then
     printf '@%d\\n' "$index"
-    head -c ${MAX_FILE_BYTES} -- "$path" | sed 's/^/|/'
+    head -c ${MAX_FILE_BYTES} -- "$path" | LC_ALL=C sed 's/^/|/'
     echo
   else
     printf '!%d\\n' "$index"
