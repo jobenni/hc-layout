@@ -215,3 +215,19 @@ export function markNotified(file, id) {
   });
   return { file: next, marked };
 }
+
+/** The delegation's result marked as not sent: hc refused to type it, so a later look sends it again. */
+export function unmarkNotified(file, id) {
+  return withDelegation(file, id, (delegation) => ({ ...delegation, notified: false }));
+}
+
+/**
+ * Where a result goes now, from agents() ({ address, status }): "send" to the requesting agent,
+ * "later" while it is blocked on a prompt (hc send refuses a blocked agent), "none" when the
+ * terminal is no live agent (a shell, or closed).
+ */
+export function resultDelivery(agents, address) {
+  const agent = (agents ?? []).find((candidate) => candidate.address === address);
+  if (!agent) return "none";
+  return agent.status === "blocked" ? "later" : "send";
+}

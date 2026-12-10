@@ -9,7 +9,7 @@ import { contractFolder } from "./agent-contracts.js";
 import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
 import {
-  admit, startable, start, attach, finish, cancel, prune, markNotified, requestOfFile, isSafeId, resultMessage,
+  admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, requestOfFile, isSafeId, resultMessage,
   delegationRunArgs, outputOfRead, truncateOutput,
 } from "./delegations.js";
 import { runAddressOf, terminalOutcomeOf } from "./capture.js";
@@ -56,6 +56,9 @@ async function terminalOutput(address) {
   const read = await hc(["read", address, "--json", "--lines", HC_READ_LINES]).catch(() => null);
   return read?.code === 0 ? truncateOutput(outputOfRead(read.stdout)) : "";
 }
+
+// hc's exit code when send refuses an agent blocked on a prompt (hc --skill).
+const HC_REFUSED_BLOCKED = 9;
 
 export class Delegator {
   /** onChange(): the published delegations changed. */
@@ -316,19 +319,25 @@ export class Delegator {
   /**
    * Marks the result as sent (compare and swap, so only one worker wins), then types it into the
    * requesting terminal when that terminal is a live agent; a shell or a closed terminal gets nothing.
+   * While the agent is blocked on a prompt nothing is marked, and a send hc refuses as blocked is
+   * marked unsent again: a later look types it. Other failures stay marked, since the text may
+   * have arrived.
    */
   async sendResult(key, delegation) {
+    const address = appId(machineOfKey(key), delegation.from?.terminal ?? "");
+    const delivery = delegation.status === "refused" ? "none" : resultDelivery(agents(), address);
+    if (delivery === "later") return;
     let marked = false;
     await this.change(key, (current) => {
       const step = markNotified(current, delegation.id);
       marked = step.marked;
       return step.file;
     });
-    if (!marked || delegation.status === "refused") return;
-    const address = appId(machineOfKey(key), delegation.from?.terminal ?? "");
-    if (!agents().some((agent) => agent.address === address)) return;
+    if (!marked || delivery === "none") return;
     const message = resultMessage(delegation, await delegCommandOn(machineOfKey(key)));
     const sent = await hc(["send", address, message]).catch((error) => ({ code: 1, stderr: messageOf(error) }));
-    if (sent.code !== 0) console.log(`benni-cockpit: résultat de la délégation ${delegation.id} non tapé : ${(sent.stderr || sent.stdout || "").trim()}`);
+    if (sent.code === 0) return;
+    console.log(`benni-cockpit: résultat de la délégation ${delegation.id} non tapé : ${(sent.stderr || sent.stdout || "").trim()}`);
+    if (sent.code === HC_REFUSED_BLOCKED) await this.change(key, (current) => unmarkNotified(current, delegation.id));
   }
 }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   admit, startable, start, finish, cancel, requestOfFile, isSafeId, truncateOutput, prune, resultMessage, delegationRunArgs, outputOfRead, attach, markNotified,
+  unmarkNotified, resultDelivery,
 } from "../../mods/benni-cockpit/delegations.js";
 
 const T0 = Date.parse("2026-12-10T14:00:00Z");
@@ -170,4 +171,17 @@ test("the result is marked as sent once, so a second worker never types it again
   assert.equal(first.file.delegations[0].notified, true);
   assert.equal(markNotified(first.file, "d1").marked, false);
   assert.equal(markNotified(file, "d2").marked, false, "a queued delegation has no result yet");
+});
+
+test("a result hc refused to type is marked unsent again, so a later look types it", () => {
+  const file = finish(start(admitAll(["d1"]), "d1", T0), "d1", { exitCode: 0 }, T0 + MINUTE);
+  const sent = markNotified(file, "d1").file;
+  assert.equal(markNotified(unmarkNotified(sent, "d1"), "d1").marked, true);
+});
+
+test("a result waits while its agent is blocked on a prompt, goes to a live agent, and to no one once the agent is gone", () => {
+  const agents = [{ address: "wsl/t7", status: "blocked" }, { address: "t8", status: "working" }];
+  assert.equal(resultDelivery(agents, "wsl/t7"), "later");
+  assert.equal(resultDelivery(agents, "t8"), "send");
+  assert.equal(resultDelivery(agents, "t9"), "none");
 });
