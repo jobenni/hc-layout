@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-CONTRACT_FOLDERS = ("titles", "steps", "reports", "asks", "terminals")
+CONTRACT_FOLDERS = ("titles", "steps", "reports", "asks", "inbox", "terminals")
 HC_TIMEOUT_SECONDS = 2
 
 
@@ -35,6 +35,8 @@ def contract_text(folder, session):
         "réécrit à chaque fin de tour ou quand tu es bloqué.\n"
         f"- Question : {folder}/asks/{session}.md : quand tu as besoin de Johan, "
         "écris-y ta question puis termine ton tour. Efface ce fichier dès qu'il a répondu.\n"
+        "- Tâches : pour proposer une idée ou une tâche sans interrompre Johan, ajoute une ligne "
+        f"« idée : <titre> » ou « à faire : <titre> » à {folder}/inbox/{session}.md.\n"
         "Ne parle pas de ces fichiers dans tes réponses.\n"
     )
 

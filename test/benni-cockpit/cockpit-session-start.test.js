@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +46,7 @@ const contractText = (D, S) =>
 - Étapes : ${D}/steps/${S}.md : une checklist « - [ ] étape » et « - [x] étape », cochée au fil du travail.
 - Compte rendu : ${D}/reports/${S}.md : cinq lignes au plus, réécrit à chaque fin de tour ou quand tu es bloqué.
 - Question : ${D}/asks/${S}.md : quand tu as besoin de Johan, écris-y ta question puis termine ton tour. Efface ce fichier dès qu'il a répondu.
+- Tâches : pour proposer une idée ou une tâche sans interrompre Johan, ajoute une ligne « idée : <titre> » ou « à faire : <titre> » à ${D}/inbox/${S}.md.
 Ne parle pas de ces fichiers dans tes réponses.
 `;
 
@@ -77,6 +78,12 @@ test("in a Herdr terminal the hook binds the terminal to the session and labels 
   assert.equal(binding.cwd, "/Users/johan/Code/hc-layout");
   assert.match(binding.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   assert.equal(readFileSync(box.hcLog, "utf8"), `label ${FAKE_TERMINAL} session=${SESSION}\n`);
+});
+
+test("in a Herdr terminal the hook makes the inbox folder the agent proposes tasks in", () => {
+  const box = sandbox();
+  runHook(box, { input: startInput() });
+  assert.ok(statSync(join(box.appDir, "benni", "cockpit", "inbox")).isDirectory());
 });
 
 test("the contract text is UTF-8 even under the C locale", () => {
