@@ -29,6 +29,9 @@ const SKELETON_AFTER_MS = 300;
 const HIGHLIGHT_MS = 1500;
 const MENU_REOPEN_GUARD_MS = 300;
 const STATUS_BUTTON_GAP = 4;
+// A row's 10 px side padding, its highlight ring (a border, kept transparent) included, so titles line up with the agents'.
+const ROW_PADDING_X = 10;
+const RING_WIDTH = 1;
 const TASK_INDENT = 24; // line 2 starts under the title: the 18 px id plus the 6 px gap
 const BRIEF_BOX = 85;
 const STATUS_OF_ACTION = { toIdea: "idea", toTodo: "todo", close: "closed" };
@@ -369,7 +372,7 @@ export class TasksSection {
     const error = this.errors.get(key);
     const failure = !inert && operation?.error ? operation : null;
     const card = !inert && this.cards.has(key) ? this.cleanCardView(row, view, t) : null;
-    const body = v_flex().id(`task-${row.machine}-${task.id}`).flex_none().px(10).rounded(7).border_1()
+    const body = v_flex().id(`task-${row.machine}-${task.id}`).flex_none().px(ROW_PADDING_X - RING_WIDTH).rounded(7).border_1()
       .border_color(this.highlighted === key ? t.accent + "80" : t.background + "00")
       .child(lineOne)
       .when(Boolean(lineTwo), (el) => el.child(lineTwo))
@@ -472,7 +475,7 @@ export class TasksSection {
     const block = [this.groupTitle(group, view, t)];
     if (group.folded) return block;
     if (group.rows.length === 0) {
-      block.push(div().h(24).flex_none().pl(16 + TASK_INDENT).flex().items_center().text_size(11).text_color(t.dim).child("Rien à faire."));
+      block.push(div().h(24).flex_none().pl(ROW_PADDING_X + TASK_INDENT).flex().items_center().text_size(11).text_color(t.dim).child("Rien à faire."));
     }
     group.rows.forEach((row, index) => {
       block.push(this.taskRow(row, { first: index === 0, last: index === group.rows.length - 1 }, group.rows, view, t));
