@@ -37,6 +37,7 @@ const STOP_GRACE_S = 5;
 const UNREADABLE_LOOKS = 3;
 const OUTCOME_KEPT_MS = 3600000;
 const HC_READ_LINES = "200";
+const CAPTURE_NOT_STOPPED = "Le terminal de l'enregistrement n'a pas pu être arrêté : réessaie.";
 
 const recordingsRoot = () => `${appHome()}/${RECORDINGS_FOLDER}`;
 const benniFile = (name) => `${appHome()}/benni/${name}`;
@@ -260,7 +261,8 @@ export class Recorder {
     if (!chain || chain.state !== "recording") return chainId ?? null;
     this.stopping.add(chain.id);
     try {
-      if (chain.terminal) await this.endCapture(chain.terminal);
+      // A kill that may have failed keeps the chain recording, its terminal watched: Arrêter can be tried again.
+      if (chain.terminal && !(await this.endCapture(chain.terminal))) throw new Error(CAPTURE_NOT_STOPPED);
       this.step(chain.id, (chains) => stopRecording(chains, chain.id, Date.now()));
     } finally {
       this.stopping.delete(chain.id);
@@ -268,23 +270,26 @@ export class Recorder {
     return chain.id;
   }
 
+  /** ctrl+c, then q, then a kill; false when ffmpeg may still record (forgetTerminal). */
   async endCapture(address) {
     await hc(["interrupt", address, "--timeout", STOP_WATCH_S, "--json"]).catch(() => null);
     if (await stillLiveAfter(address, STOP_GRACE_S)) {
       await hc(["keys", address, "q"]).catch(() => null);
       if (await stillLiveAfter(address, STOP_GRACE_S)) await hc(["kill", address]).catch(() => null);
     }
-    await forgetTerminal(address, await terminalOutcome(address));
+    return forgetTerminal(address, await terminalOutcome(address));
   }
 
   /** Abandonner: the chain and all its files go, whatever step it was at (not during a write). */
   async abandon(chainId) {
     const chain = this.chain(chainId);
     if (!chain) return chainId;
-    this.chains = abandon(this.chains, chainId);
+    abandon(this.chains, chainId); // throws when the chain can't be abandoned now, before anything is killed
     this.stopping.add(chainId);
     try {
-      await forgetTerminal(chain.terminal, null);
+      // A kill that may have failed keeps the chain and its terminal: nothing may record on unwatched.
+      if (!(await forgetTerminal(chain.terminal, null))) throw new Error(CAPTURE_NOT_STOPPED);
+      if (this.chain(chainId)) this.chains = abandon(this.chains, chainId);
       await deleteChainFiles(shellFiles, recordingsRoot(), chainId);
     } finally {
       this.stopping.delete(chainId);
