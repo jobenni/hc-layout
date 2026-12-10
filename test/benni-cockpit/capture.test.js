@@ -20,8 +20,8 @@ const CONFIG = recordingConfigOf(JSON.stringify({ devices: { presentiel: "MacBoo
 
 test("the device comes from recording.json and must be listed; each missing piece has its own reason", () => {
   assert.equal(captureDevice(recordingConfigOf(JSON.stringify({ devices: { teams: "BlackHole 2ch" } }), "/Users/x"), "teams", audioDevicesOf(LISTING)), "BlackHole 2ch");
-  assert.throws(() => captureDevice(CONFIG, "teams", audioDevicesOf(LISTING)), { message: "Périphérique « micro + Mac » introuvable. Voir RECIPE.md, réglage audio." });
-  assert.throws(() => captureDevice(CONFIG, "presentiel", audioDevicesOf(LISTING)), { message: "Périphérique « micro » introuvable. Voir RECIPE.md, réglage audio." });
+  assert.throws(() => captureDevice(CONFIG, "teams", audioDevicesOf(LISTING)), { message: "Périphérique « micro + Mac » introuvable parmi les entrées audio de ce Mac." });
+  assert.throws(() => captureDevice(CONFIG, "presentiel", audioDevicesOf(LISTING)), { message: "Périphérique « micro » introuvable parmi les entrées audio de ce Mac." });
   assert.throws(() => captureDevice(CONFIG, "presentiel", []), { message: "Aucun micro ni périphérique d'entrée audio sur ce Mac." });
   const withoutTeams = recordingConfigOf(JSON.stringify({ devices: { presentiel: "Micro" } }), "/Users/x");
   assert.throws(() => captureDevice(withoutTeams, "teams", ["Micro"]), { message: "Aucun périphérique « micro + Mac » dans benni/recording.json (devices.teams)." });

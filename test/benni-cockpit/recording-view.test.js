@@ -166,6 +166,6 @@ test("opening the picker reads the agenda again unless today's was read in the l
 
 test("a start the worker refused shows its reason; a missing ffmpeg also offers to copy its install command", () => {
   assert.deepEqual(startProblem("ffmpeg n'est pas installé. brew install ffmpeg"), { text: "ffmpeg n'est pas installé. brew install ffmpeg", copy: "brew install ffmpeg" });
-  assert.deepEqual(startProblem("Périphérique « micro + Mac » introuvable. Voir RECIPE.md, réglage audio."), { text: "Périphérique « micro + Mac » introuvable. Voir RECIPE.md, réglage audio.", copy: null });
+  assert.deepEqual(startProblem("Périphérique « micro + Mac » introuvable parmi les entrées audio de ce Mac."), { text: "Périphérique « micro + Mac » introuvable parmi les entrées audio de ce Mac.", copy: null });
   assert.deepEqual(startProblem(""), { text: "Enregistrement impossible.", copy: null });
 });

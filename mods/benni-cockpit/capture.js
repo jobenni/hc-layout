@@ -56,7 +56,7 @@ export function captureDevice(config, source, listed) {
   const name = config.devices[source];
   if (!name) throw new Error(`Aucun périphérique « ${label} » dans benni/recording.json (devices.${source}).`);
   if (listed.length === 0) throw new Error("Aucun micro ni périphérique d'entrée audio sur ce Mac.");
-  if (!listed.includes(name)) throw new Error(`Périphérique « ${label} » introuvable. Voir RECIPE.md, réglage audio.`);
+  if (!listed.includes(name)) throw new Error(`Périphérique « ${label} » introuvable parmi les entrées audio de ce Mac.`);
   return name;
 }
 
