@@ -27,9 +27,26 @@ test("a Claude config dir is passed as CLAUDE_CONFIG_DIR; without one, none is s
   assert.ok(!withoutDir.some((arg) => arg.startsWith("CLAUDE_CONFIG_DIR=")));
 });
 
-test("no tool allowed leaves --allowedTools out", () => {
+test("no tool allowed means no tool at all: no built-in tool and no MCP server", () => {
   const [, args] = claudePrintCommand({ prompt: "x" });
   assert.ok(!args.includes("--allowedTools"));
+  assert.deepEqual(args.slice(args.indexOf("--tools"), args.indexOf("--tools") + 2), ["--tools", ""]);
+  assert.ok(args.includes("--strict-mcp-config"));
+});
+
+test("with tools allowed, the connectors stay loaded and only the tools named may run", () => {
+  const [, args] = claudePrintCommand({ prompt: "x", allowedTools: ["ToolSearch"] });
+  assert.ok(!args.includes("--strict-mcp-config"));
+  assert.ok(!args.includes("--tools"));
+  assert.deepEqual(args.slice(args.indexOf("--permission-mode"), args.indexOf("--permission-mode") + 2), ["--permission-mode", "dontAsk"]);
+});
+
+test("no run is saved as a session, so no transcript or fiche stays in Claude's projects folder", () => {
+  for (const allowedTools of [[], ["ToolSearch"]]) {
+    const [, args] = claudePrintCommand({ prompt: "x", allowedTools, stdinFile: "/tmp/chain/transcript.txt" });
+    assert.ok(args.indexOf("--no-session-persistence") > args.indexOf("-p"));
+    assert.ok(args.indexOf("--no-session-persistence") < args.indexOf("--"));
+  }
 });
 
 test("a file given as input goes to claude's stdin through sh, never into its arguments", () => {
