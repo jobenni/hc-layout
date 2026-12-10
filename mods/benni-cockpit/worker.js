@@ -18,6 +18,8 @@ import { linkAgents, linkInputs, tasksByMachine, splitTaskKey, tabNameFor, title
 import { parseInbox, sessionOfInboxFile } from "./inbox.js";
 import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
+import { Launcher, machineIsReady } from "./launcher.js";
+import { syncProjects } from "./projects-store.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -36,8 +38,12 @@ const EMPTY_BATCHES_GAP_MS = 1000;
 const TASKS_POLL_MS = 20000;
 const INBOX_TIMEOUT_MS = 15000;
 const TAB_RENAME_AGAIN_MS = 10000;
+// Requests are taken when a command says so, and on this timer in case a command never arrives.
+const REQUESTS_LOOK_MS = 2000;
+const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean"]);
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
+export const LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 560, height: 440, props: { role: "launch" } };
 
 function storedList(name) {
   try {
@@ -47,11 +53,6 @@ function storedList(name) {
     return [];
   }
 }
-
-const machineIsReady = (machine) => {
-  const entry = machines().find((m) => (m.name ?? null) === machine);
-  return entry ? entry.layout === "ready" : machine === null;
-};
 
 /**
  * The Cockpit's only actor, an invisible floating block of the benni layout: it reads the agents'
@@ -76,9 +77,12 @@ export class CockpitWorker {
     this.announced = storedList("asks.announced");
     this.lastToastAt = Number(localStorage.getItem("asks.lastToastAt")) || 0;
     this.tasksReading = new Set(); // machine keys whose tasks.json is being read
+    this.projectsReading = new Set();
     this.inboxImporting = new Set();
     this.taskWrites = new Set(); // task keys with a write under way
     this.tabRenames = new Map(); // tab id -> { name, at } last asked for
+    this.launcher = new Launcher({ agentsModel: () => shared(AGENTS_KEY) });
+    this.launcher.startUp();
 
     this.syncToolsOn(null, cx);
     this.checkHook(cx);
@@ -94,18 +98,33 @@ export class CockpitWorker {
       this.syncToolsOn(null, cx);
     });
     cx.timer.every(OPEN_STATE_MS, () => this.keepOpenState());
+    cx.timer.every(REQUESTS_LOOK_MS, (cx) => this.takeRequests(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
         if (command === "check-hook") this.checkHook(cx);
         else if (command === "install-hook") openOverlay(HOOK_DIALOG);
         else if (command === "refresh") this.readAll(cx);
+        else if (command === "launch") openOverlay(LAUNCH_DIALOG);
+        else if (command === "resume-all") this.takeRequests(cx, { resumeAll: true });
+        else if (REQUEST_COMMANDS.has(command)) this.takeRequests(cx);
       }
     });
   }
 
   render() {
     return div();
+  }
+
+  /** The launcher's requests, each run in its own task of this copy. */
+  takeRequests(cx, options) {
+    this.launcher.takeRequests((operation) => cx.spawn(async () => {
+      try {
+        await operation();
+      } catch (error) {
+        console.log(`benni-cockpit: opération sur une tâche : ${error?.message ?? error}`);
+      }
+    }), options);
   }
 
   liveAgents() {
@@ -168,9 +187,11 @@ export class CockpitWorker {
           emptyAt = Date.now();
           this.readMachine(null, cx);
           this.syncTasksOn(null, cx);
+          this.syncProjectsOn(null, cx);
         } else {
           if (isBatchRelevant(batch, root, this.localPaths)) this.readMachine(null, cx);
           if (batch.some((path) => path === root || path === `${root}/tasks.json`)) this.syncTasksOn(null, cx);
+          if (batch.some((path) => path === root || path === `${root}/projects.json`)) this.syncProjectsOn(null, cx);
           if (batch.some((path) => path === root || path.startsWith(`${root}/cockpit/inbox`))) this.importInbox(null, cx);
         }
       }
@@ -299,12 +320,13 @@ export class CockpitWorker {
     if (step.publish !== null) setShared(OPEN_KEY, step.publish);
   }
 
-  // Every TASKS_POLL_MS: each machine's tasks.json, then its inbox. This computer is also read when
-  // the watch sees tasks.json or an inbox file change.
+  // Every TASKS_POLL_MS: each machine's tasks.json and projects.json, then its inbox. This computer
+  // is also read when the watch sees one of those files or an inbox file change.
   pollTasks(cx) {
     const named = machines().filter((machine) => machine.name).map((machine) => machine.name);
     for (const machine of [null, ...named]) {
       this.syncTasksOn(machine, cx);
+      this.syncProjectsOn(machine, cx);
       if (machineIsReady(machine)) this.importInbox(machine, cx);
     }
   }
@@ -318,6 +340,19 @@ export class CockpitWorker {
         await syncTasks(machine);
       } finally {
         this.tasksReading.delete(key);
+      }
+    });
+  }
+
+  syncProjectsOn(machine, cx) {
+    const key = machineKey(machine);
+    if (this.projectsReading.has(key)) return;
+    this.projectsReading.add(key);
+    cx.spawn(async () => {
+      try {
+        await syncProjects(machine);
+      } finally {
+        this.projectsReading.delete(key);
       }
     });
   }

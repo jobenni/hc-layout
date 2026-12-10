@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parsePorcelain, summary } from "../../mods/benni-cockpit/porcelain.js";
+
+test("porcelain lines give one entry each with its status code and path", () => {
+  assert.deepEqual(parsePorcelain(" M a\n?? b\nD  c\n"), [
+    { code: "M", path: "a" },
+    { code: "??", path: "b" },
+    { code: "D", path: "c" },
+  ]);
+});
+
+test("nine entries show the first six and « + 3 autres »; six or fewer show all with nothing more", () => {
+  const entries = parsePorcelain(Array.from({ length: 9 }, (_, i) => ` M f${i}`).join("\n"));
+  const { shown, more } = summary(entries, 6);
+  assert.deepEqual(shown.map((entry) => entry.path), ["f0", "f1", "f2", "f3", "f4", "f5"]);
+  assert.equal(more, "+ 3 autres");
+  assert.deepEqual(summary(entries.slice(0, 7), 6).more, "+ 1 autre");
+  assert.deepEqual(summary(entries.slice(0, 6), 6), { shown: entries.slice(0, 6), more: null });
+});
+
+test("a renamed file is listed under its new path, and a quoted path loses its quotes", () => {
+  assert.deepEqual(parsePorcelain('R  old/a.md -> new/a.md\n?? "notes/été.md"\n'), [
+    { code: "R", path: "new/a.md" },
+    { code: "??", path: "notes/été.md" },
+  ]);
+});
+
+test("bytes git writes in octal come back as their UTF-8 characters", () => {
+  assert.deepEqual(parsePorcelain(' M "caf\\303\\251 \\"x\\".md"'), [{ code: "M", path: 'café "x".md' }]);
+});

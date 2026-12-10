@@ -2,6 +2,8 @@
   "place": "none",
   "title": "Cockpit",
   "palette": [
-    { "title": "Cockpit : afficher ou masquer", "command": "layout.toggle", "args": { "id": "cockpit" }, "words": "agents tâches disques questions" }
+    { "title": "Cockpit : afficher ou masquer", "command": "layout.toggle", "args": { "id": "cockpit" }, "words": "agents tâches disques questions" },
+    { "title": "Cockpit : nouvel agent Claude", "command": "benni-cockpit.launch", "words": "claude lancer agent tâche projet worktree" },
+    { "title": "Cockpit : tout reprendre", "command": "benni-cockpit.resume-all", "words": "reprendre tâches agents redémarrage claude" }
   ]
 }
