@@ -83,6 +83,10 @@ test("the signal counts once each agent waiting on Johan, by a question or Herdr
   assert.deepEqual(signalOf([], {}), { needsYou: 0, others: 0, chains: [] });
 });
 
+test("the signal's other waits are the launches that failed with no dialog showing them", () => {
+  assert.deepEqual(signalOf([], {}, { failedLaunches: 2 }), { needsYou: 0, others: 2, chains: [] });
+});
+
 test("one new question gives a toast titled by the agent, with its first line, that goes to its pane", () => {
   const agents = [agent("t7")];
   const model = { t7: { machine: "", sessionId: "s1", title: "Refonte du parseur", ask: "On garde l'ancien format ?\nSinon je migre." } };

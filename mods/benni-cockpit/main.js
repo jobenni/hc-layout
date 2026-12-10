@@ -3,12 +3,14 @@ import { props, checking } from "herdr";
 import { CockpitWorker } from "./worker.js";
 import { CockpitPanel } from "./panel.js";
 import { HookDialog } from "./hook-dialog.js";
+import { LaunchDialog } from "./launch-dialog.js";
 
 // One mod, one copy per props.role: "worker" (the invisible floating block, the only actor),
-// "panel" (the Cockpit column) and "hook" (the dialog that installs the SessionStart hook).
+// "panel" (the Cockpit column), "hook" (the dialog that installs the SessionStart hook) and
+// "launch" (the « + Claude » dialog).
 // Any other copy draws nothing and does nothing. `herdr-app check` gives no role: it draws every
 // role's view then, each init returning early under checking().
-const ROLES = { worker: CockpitWorker, panel: CockpitPanel, hook: HookDialog };
+const ROLES = { worker: CockpitWorker, panel: CockpitPanel, hook: HookDialog, launch: LaunchDialog };
 
 class Inert {
   init() {}
@@ -27,5 +29,10 @@ export default class BenniCockpit extends View {
   render(cx) {
     if (this.parts.length === 1) return this.parts[0].render(cx);
     return div().size_full().children(this.parts.map((part) => part.render(cx)));
+  }
+
+  // Herdr's last word to a closing copy (an overlay closed by Esc, a click beside it or its own button).
+  async close(cx) {
+    for (const part of this.parts) await part.close?.(cx);
   }
 }

@@ -41,8 +41,10 @@ export function parsePorcelain(text) {
     });
 }
 
+/** « + n autres » for `left` entries not shown, null when none is left out. */
+export const moreText = (left) => (left > 0 ? `+ ${left} ${left === 1 ? "autre" : "autres"}` : null);
+
 /** The first `max` entries, and « + n autres » for the rest (null when none is left out). */
 export function summary(entries, max) {
-  const left = entries.length - max;
-  return { shown: entries.slice(0, max), more: left > 0 ? `+ ${left} ${left === 1 ? "autre" : "autres"}` : null };
+  return { shown: entries.slice(0, max), more: moreText(entries.length - max) };
 }

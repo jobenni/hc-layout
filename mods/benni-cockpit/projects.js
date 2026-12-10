@@ -108,3 +108,12 @@ export function isValidBranchName(name) {
   if (/[\u0000- \u007f~^:?*[\\]/.test(name) || name.includes("..") || name.includes("//") || name.includes("@{")) return false;
   return name.split("/").every((part) => !part.startsWith(".") && !part.endsWith(".lock"));
 }
+
+/**
+ * The project an issue's launch uses when no declared project holds its repo: that checkout, on
+ * that machine, with every default (id "": the task keeps no project).
+ */
+export function adHocProject(path, machineKey) {
+  const name = withoutTrailingSlash(path).split("/").pop();
+  return { id: "", name, repo: { [machineKey]: path }, subfolder: "", branchPrefix: "", baseRef: "origin/HEAD", worktree: true, adHoc: true };
+}

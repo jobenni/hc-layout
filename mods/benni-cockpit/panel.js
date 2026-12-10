@@ -10,12 +10,17 @@ import { machineOfAgent, bareTerminal } from "./cockpit-model.js";
 import { createTask, transition } from "./tasks.js";
 import { changeTasks, changeTask, tasksCache, TASKS_CACHE_KEY } from "./tasks-store.js";
 import { taskRows, topOfGroup, statusWord, writeFailureText } from "./tasks-view.js";
-import { linkAgents, linkInputs, tasksByMachine, splitTaskKey, linkCandidates } from "./task-links.js";
+import { linkAgents, linkInputs, tasksByMachine, splitTaskKey, linkCandidates, taskKey } from "./task-links.js";
 import { TasksSection } from "./tasks-section.js";
 import { findNode } from "./open-state.js";
 import { spaceMark } from "./space-mark.js";
 import { checkSample } from "./check-sample.js";
 import { AGENTS_KEY, HOOK_KEY, HOOK_DIALOG } from "./worker.js";
+import { LAUNCHES_KEY, REQUESTS_KEY, machineIsReady } from "./launcher.js";
+import { tasksToResume, sessionTerminal } from "./task-operations.js";
+import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
+import { openLaunchDialog } from "./launch-open.js";
+import { machineOfKey } from "./machine-files.js";
 import {
   ICONS, sectionTitle, countPill, iconButton, stepButton, statusMark, statusColumn, ALERT_FILL, alertBar, notice, confirmCard,
   scrollBody, bar, chip, textButton, popupSurface, popupRow,
@@ -35,6 +40,7 @@ const EXPANDED_ESTIMATE = 160; // an expanded row's detail, until the list is me
 const CREATED_SHOWN_MS = 1200;
 const LINK_ROWS_SHOWN = 8;
 const LINK_ROW_HEIGHT = 30;
+const ORPHAN_LOOK_MS = 5000;
 
 const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
 const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
@@ -85,7 +91,13 @@ export class CockpitPanel {
     });
     this.linkSearch.on("submit", (_e, cx) => this.linkHighlighted(cx));
     this.linkData = null; // what the open « Lier » list shows, for its keys
+    this.withoutAgent = {}; // task key -> since when that running task has had no agent
     if (checking()) return;
+    // A running task without agent counts for « Tout reprendre » after 30 s: draw it then.
+    cx.timer.every(ORPHAN_LOOK_MS, (cx) => {
+      const now = Date.now();
+      if (Object.values(this.withoutAgent).some((since) => now - since >= RESUMABLE_AFTER_MS && now - since < RESUMABLE_AFTER_MS + ORPHAN_LOOK_MS)) cx.notify();
+    });
     cx.timer.every(ELAPSED_REFRESH_MS, (cx) => {
       const node = findNode(layout(), COCKPIT_NODE);
       if (node && !node.hidden && window()?.visible) cx.notify();
@@ -95,7 +107,8 @@ export class CockpitPanel {
   // Everything one render needs, from Herdr and the worker, or the check's sample.
   readData(now) {
     if (checking()) return checkSample(now);
-    const reports = new Map(terminals().map((terminal) => [terminal.address, terminal.report]));
+    const liveTerminals = terminals();
+    const reports = new Map(liveTerminals.map((terminal) => [terminal.address, terminal.report]));
     const model = shared(AGENTS_KEY);
     const spaceOf = new Map(spaces().map((space) => [space.id, space]));
     const targetMachine = spaceOf.get(focused()?.space)?.machine ?? null;
@@ -107,7 +120,42 @@ export class CockpitPanel {
       tasks: tasksCache(),
       targetMachine,
       targetAway: Boolean(targetMachine) && machines().find((machine) => machine.name === targetMachine)?.layout !== "ready",
+      terminals: liveTerminals,
+      launches: shared(LAUNCHES_KEY) ?? {},
+      requests: shared(REQUESTS_KEY) ?? {},
     };
+  }
+
+  /**
+   * Each task's live agent ({ agent, entry }), as the worker sees it: the agent linked to it, else
+   * the live terminal started with its session (a launch or a resume before the link exists).
+   */
+  liveAgentsOfTasks(data, links) {
+    const live = new Map();
+    const add = (key, address) => {
+      const agent = data.agents.find((candidate) => candidate.address === address);
+      if (agent) live.set(key, { agent, entry: data.model[address] });
+    };
+    for (const [key, address] of Object.entries(links.byTask)) add(key, address);
+    for (const [machine, tasks] of Object.entries(tasksByMachine(data.tasks))) {
+      for (const task of tasks) {
+        const key = taskKey(machine, task.id);
+        if (live.has(key) || !task.sessionId || task.status === "closed") continue;
+        const address = sessionTerminal(data.terminals ?? [], task.sessionId);
+        if (address) add(key, address);
+      }
+    }
+    return live;
+  }
+
+  // « Tout reprendre (n) »: the running tasks without agent nor operation, on ready machines, for 30 s.
+  resumableCount(data, liveOf, operations, now) {
+    const busyKeys = new Set(Object.entries(operations).filter(([, operation]) => operation.busy).map(([key]) => key));
+    const readyMachines = new Set(Object.keys(data.tasks).filter((key) => checking() || machineIsReady(machineOfKey(key))));
+    const keys = tasksToResume(tasksByMachine(data.tasks), { linkedKeys: new Set(liveOf.keys()), busyKeys, readyMachines })
+      .map(({ machine, id }) => taskKey(machine, id));
+    this.withoutAgent = withoutAgentSince(this.withoutAgent, keys, now);
+    return checking() ? keys.length : resumableNow(this.withoutAgent, now).length;
   }
 
   changedAt(agent, now) {
@@ -179,7 +227,19 @@ export class CockpitPanel {
       .child(h_flex().flex_1().min_w(0).gap(0).items_center().text_size(11)
         .child(div().flex_none().text_color(summary.urgent ? t.blocked : t.dim).when(summary.urgent, (el) => el.font_semibold()).child(summary.lead))
         .when(Boolean(summary.tail), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(` · ${summary.tail}`))))
+      .child(this.claudeButton(t))
       .child(iconButton("cockpit-close", ICONS.close, `Fermer le Cockpit · ${shortcutHint()}`, t, () => run("layout.hide", { id: COCKPIT_NODE })));
+  }
+
+  // « + Claude », neutral: always there, it says nothing about state (design §6.1).
+  claudeButton(t) {
+    return h_flex().id("cockpit-new-claude").h(22).px(8).gap(4).flex_none().items_center().rounded(6).border_1().border_color(t.border)
+      .text_size(11.5).font_medium().text_color(t.foreground).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected))
+      .tooltip("Nouvel agent sur un projet")
+      .on_click((_e, cx) => { cx.stop_propagation(); openLaunchDialog(null); })
+      .child(svg(ICONS.plus).size(12).flex_none())
+      .child("Claude");
   }
 
   hookNotice(t) {
@@ -514,7 +574,9 @@ export class CockpitPanel {
   }
 
   emptyState(t) {
-    return h_flex().h(44).flex_none().px(16).items_center().text_size(12).text_color(t.muted).child("Aucun agent pour l'instant.");
+    return h_flex().h(44).flex_none().px(16).gap(10).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child("Aucun agent pour l'instant."))
+      .child(stepButton("cockpit-empty-claude", "+ Claude", t.accent, () => openLaunchDialog(null)));
   }
 
   agentsList(view, data, { now, cap = null, forceDense = null }, t) {
@@ -580,6 +642,9 @@ export class CockpitPanel {
       this.tasks.addError = "Tâche non créée : wsl n'est pas connectée";
       this.tasks.errors = new Map([["|17", "tasks.json change sans cesse : réessaie."]]);
       this.tasks.highlighted = "|9";
+      this.tasks.checkHovered = new Set(data.hoveredTasks);
+      this.tasks.armedPause = data.armedPause;
+      this.tasks.cards = new Map(data.cardTasks.map((key) => [key, { checkId: null, cleanId: null }]));
     }
     const showHookNotice = needsHookNotice(data.agents, data.hook, this.hookHintDismissed);
     const cap = this.agentsCap();
@@ -590,12 +655,13 @@ export class CockpitPanel {
     const estimated = drawnRows * (ROW_HEIGHT.normal + ROW_HEIGHT.gap) + this.expanded.size * EXPANDED_ESTIMATE + 2 * ROW_HEIGHT.listPadding;
     const content = this.contentHeight ?? estimated;
     const listHeight = cap === null ? content : Math.min(content, cap);
-    const liveOf = new Map(Object.entries(links.byTask).map(([key, address]) => [key, {
-      agent: data.agents.find((agent) => agent.address === address), entry: data.model[address],
-    }]).filter(([, live]) => live.agent));
+    const liveOf = this.liveAgentsOfTasks(data, links);
+    const operations = taskOperations(data.launches, data.requests);
     const tasksView = {
       now, width: this.width ?? Infinity, cache: data.tasks, rows: taskRows(data.tasks), liveOf, offline: data.offline,
       targetMachine: data.targetMachine, targetAway: data.targetAway, focusPane, forceSkeleton: false,
+      operations, launches: data.launches, resumable: this.resumableCount(data, liveOf, operations, now),
+      resumeAll: Object.values(data.launches).find((entry) => entry?.kind === "resume-all" && entry.state === "running") ?? null,
     };
     return v_flex().id("cockpit").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)
       .border_1().border_color(t.border).text_color(t.foreground).text_size(13)

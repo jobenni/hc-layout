@@ -20,6 +20,7 @@ import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
 import { Launcher, machineIsReady } from "./launcher.js";
 import { syncProjects } from "./projects-store.js";
+import { openLaunchDialog } from "./launch-open.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -43,7 +44,6 @@ const REQUESTS_LOOK_MS = 2000;
 const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean"]);
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
-export const LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 560, height: 440, props: { role: "launch" } };
 
 function storedList(name) {
   try {
@@ -81,7 +81,8 @@ export class CockpitWorker {
     this.inboxImporting = new Set();
     this.taskWrites = new Set(); // task keys with a write under way
     this.tabRenames = new Map(); // tab id -> { name, at } last asked for
-    this.launcher = new Launcher({ agentsModel: () => shared(AGENTS_KEY) });
+    this.unseenFailures = new Set(); // launch requests that failed with no dialog showing them, until the column shows
+    this.launcher = new Launcher({ agentsModel: () => shared(AGENTS_KEY), onUnseenFailure: (id) => this.unseenFailures.add(id) });
     this.launcher.startUp();
 
     this.syncToolsOn(null, cx);
@@ -105,7 +106,7 @@ export class CockpitWorker {
         if (command === "check-hook") this.checkHook(cx);
         else if (command === "install-hook") openOverlay(HOOK_DIALOG);
         else if (command === "refresh") this.readAll(cx);
-        else if (command === "launch") openOverlay(LAUNCH_DIALOG);
+        else if (command === "launch") openLaunchDialog(null);
         else if (command === "resume-all") this.takeRequests(cx, { resumeAll: true });
         else if (REQUEST_COMMANDS.has(command)) this.takeRequests(cx);
       }
@@ -256,7 +257,7 @@ export class CockpitWorker {
       awayMachines,
     });
     this.setIfChanged(AGENTS_KEY, model);
-    this.setIfChanged(SIGNAL_KEY, signalOf(live, model));
+    this.setIfChanged(SIGNAL_KEY, signalOf(live, model, { failedLaunches: this.unseenFailures.size }));
     if (asksByMachine) this.announceQuestions(asksByMachine, live, model);
     this.followAgents(live, model, cx);
   }
@@ -313,8 +314,11 @@ export class CockpitWorker {
     });
   }
 
+  // Also forgets the failed launches once the column shows: their lines are under their tasks.
   keepOpenState() {
-    const step = openStateStep({ saved: shared(OPEN_KEY), node: findNode(layout(), COCKPIT_NODE), restored: this.openRestored });
+    const node = findNode(layout(), COCKPIT_NODE);
+    if (node && !node.hidden) this.unseenFailures.clear();
+    const step = openStateStep({ saved: shared(OPEN_KEY), node, restored: this.openRestored });
     this.openRestored = step.restored;
     if (step.command) run(step.command, { id: COCKPIT_NODE });
     if (step.publish !== null) setShared(OPEN_KEY, step.publish);

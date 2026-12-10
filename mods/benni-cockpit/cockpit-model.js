@@ -69,10 +69,13 @@ export function buildAgentsModel(agents, { machineOf, contracts, previous = {}, 
   return model;
 }
 
-/** The tab bar's signal: agents waiting on Johan (a question or Herdr's blocked, counted once). */
-export function signalOf(agents, model) {
+/**
+ * The tab bar's signal: agents waiting on Johan (a question or Herdr's blocked, counted once), and
+ * the other things to see: `failedLaunches`, launches that failed with no dialog showing them.
+ */
+export function signalOf(agents, model, { failedLaunches = 0 } = {}) {
   const needsYou = agents.filter((agent) => agent.status === "blocked" || Boolean(model[agent.address]?.ask)).length;
-  return { needsYou, others: 0, chains: [] };
+  return { needsYou, others: failedLaunches, chains: [] };
 }
 
 /** What a toast calls an agent: its contract title, else its pane's name, its terminal's title, its program. */

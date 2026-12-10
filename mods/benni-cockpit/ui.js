@@ -17,6 +17,7 @@ export const ICONS = {
   plus: "mods/workspace-chrome/plus.svg",
   gitBranch: "mods/workspace-chrome/git-branch.svg",
   search: "mods/workspace-chrome/search.svg",
+  check: "mods/workspace-chrome/check.svg",
 };
 
 const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };
@@ -59,17 +60,22 @@ export function stepButton(id, label, tint, onPress, { busy = null, disabled = f
     .child(busy ?? label);
 }
 
-/** P5: a dialog's 28 px button, `primary` (accent), or `plain`. */
-export function textButton(id, label, kind, t, onPress, { disabled = false } = {}) {
-  const primary = kind === "primary";
-  return h_flex().id(id).h(28).px(12).flex_none().items_center().rounded(7).border_1().text_size(12).font_medium()
-    .border_color(primary ? t.accent : t.input).bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : t.foreground)
+/**
+ * P5: a dialog's 28 px button, `primary` (accent), `danger` (ansi1, white text) or `plain`;
+ * `shortcut` follows the label, fainter.
+ */
+export function textButton(id, label, kind, t, onPress, { disabled = false, shortcut = null } = {}) {
+  const filled = kind === "primary" || kind === "danger";
+  const [border, fill, ink] = { primary: [t.accent, t.accent, t.accent_foreground], danger: [t.ansi1, t.ansi1, "#ffffff"] }[kind] ?? [t.input, t.raised, t.foreground];
+  return h_flex().id(id).h(28).px(12).gap(6).flex_none().items_center().rounded(7).border_1().text_size(12).font_medium()
+    .border_color(border).bg(fill).text_color(ink)
     .when(disabled, (el) => el.opacity(0.4))
     .when(!disabled, (el) => el.cursor_pointer()
-      .hover((s) => (primary ? s.opacity(0.9) : s.bg(t.hover)))
-      .active((s) => (primary ? s.opacity(0.8) : s.bg(t.selected)))
+      .hover((s) => (filled ? s.opacity(0.9) : s.bg(t.hover)))
+      .active((s) => (filled ? s.opacity(0.8) : s.bg(t.selected)))
       .on_click((_e, cx) => onPress(cx)))
-    .child(label);
+    .child(label)
+    .when(Boolean(shortcut), (el) => el.child(div().text_size(11).font_normal().opacity(0.7).child(shortcut)));
 }
 
 const squareMark = (glyph, t) => div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold()

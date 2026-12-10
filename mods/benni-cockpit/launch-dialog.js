@@ -1,0 +1,464 @@
+import { div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import { theme, shared, setShared, props, closeOverlay, run, focused, spaces, panes, machines, window, appHome, checking } from "herdr";
+import { machineOfKey } from "./machine-files.js";
+import { projectsCache, PROJECTS_FILE } from "./projects-store.js";
+import { repoOn } from "./projects.js";
+import { tasksCache, changeTasks } from "./tasks-store.js";
+import { createTask } from "./tasks.js";
+import { topOfGroup, writeFailureText } from "./tasks-view.js";
+import { addRequest } from "./task-operations.js";
+import { randomUuid } from "./launch-plan.js";
+import { checkout, localBranches, folderExists } from "./git-ops.js";
+import { REQUESTS_KEY, LAUNCHES_KEY, LAUNCH_SHOWN_KEY, worktreesDirectory, repoNameOf } from "./launcher.js";
+import {
+  projectChoices, machinesOf, initialChoice, launchPreview, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief, machineLabel,
+} from "./launch-form.js";
+import { ICONS, iconButton, textButton } from "./ui.js";
+import { LAUNCH_TARGET_KEY } from "./launch-open.js";
+import { launchSample } from "./check-sample.js";
+
+
+const FOLDER_CHECK_DELAY_MS = 300;
+const PROGRESS_LOOK_MS = 300;
+const FOCUS_AGAIN_MS = 600;
+const LABEL_WIDTH = 64;
+const BRIEF_ROWS = 6;
+
+const placeKey = (project, machine) => `${project.id}|${repoOn(project, machine).path ?? ""}|${machine}`;
+
+const machineReady = (machineKey) => {
+  const entry = machines().find((machine) => (machine.name ?? "") === machineKey);
+  return entry ? entry.layout === "ready" : machineKey === "";
+};
+
+function focusedPlace() {
+  const now = focused();
+  const space = spaces().find((candidate) => candidate.id === now?.space);
+  const pane = now?.pane ? panes().find((candidate) => candidate.pane === now.pane) : null;
+  return { machine: space?.machine ?? "", folder: pane?.cwd ?? now?.cwd ?? space?.folder ?? null };
+}
+
+/**
+ * « + Claude » (role "launch", a 560 by 440 dialog): a project, one field, the title, branch and
+ * folder derived from it, then Lancer, which leaves a launch request for the worker and follows
+ * its checklist (shared "benni.cockpit.launches") until Claude shows. Closing it never stops a
+ * launch. What to prefill comes once through shared("benni.cockpit.launchTarget").
+ */
+export class LaunchDialog {
+  init(cx) {
+    const sample = checking() ? launchSample() : null;
+    this.sample = sample;
+    this.target = sample ? sample.target : shared(LAUNCH_TARGET_KEY) ?? null;
+    if (!sample && this.target) setShared(LAUNCH_TARGET_KEY, null);
+    this.task = Number.isInteger(this.target?.taskId)
+      ? (tasksCache()[this.target.machine ?? ""]?.tasks ?? []).find((task) => task.id === this.target.taskId) ?? null
+      : null;
+    const draft = this.target ? "" : localStorage.getItem("launch.draft") ?? "";
+    this.brief = initialBrief({ target: this.target, task: this.task, draft });
+    this.choice = null; // { projectId, machine, machineLocked } once projects are known
+    this.branchEdit = null; // the branch typed by hand, or null while it follows the title
+    this.place = null; // { key, state, worktreesDirectory, repoName, branches, error } of the chosen repo
+    this.folders = new Map(); // folder -> exists, as the machine said
+    this.folderWanted = null;
+    this.phase = "form"; // form, launching
+    this.request = null;
+    this.watch = null;
+    this.addError = "";
+    this.field = TextareaState.new({ value: this.brief, rows: BRIEF_ROWS });
+    this.field.set_rows(BRIEF_ROWS);
+    this.fieldFocused = false;
+    this.field.on("change", (_e, cx) => {
+      this.brief = this.field.value();
+      if (!this.target) localStorage.setItem("launch.draft", this.brief);
+      cx.notify();
+    });
+    this.field.on("focus", (_e, cx) => { this.fieldFocused = true; cx.notify(); });
+    this.field.on("blur", (_e, cx) => { this.fieldFocused = false; cx.notify(); });
+    this.field.on("submit", (event, cx) => { if (event?.secondary) this.launch(cx); });
+    this.branchInput = InputState.new({});
+    this.branchInput.on("change", (_e, cx) => { this.branchEdit = this.branchInput.value(); cx.notify(); });
+    this.handle = cx.focus_handle();
+    if (sample) return;
+    this.field.focus();
+    cx.timer.after(FOCUS_AGAIN_MS, () => { if (this.phase === "form") this.field.focus(); });
+  }
+
+  // Herdr closes the dialog (Esc, ×, a click beside it): a launch it showed now toasts if it fails.
+  async close() {
+    if (this.request && shared(LAUNCH_SHOWN_KEY) === this.request.id) setShared(LAUNCH_SHOWN_KEY, null);
+    this.watch?.cancel();
+  }
+
+  closeDialog() {
+    if (checking()) return;
+    closeOverlay(props().overlay);
+  }
+
+  projectsEntry() {
+    return this.sample ? this.sample.projects : projectsCache()[""] ?? null;
+  }
+
+  choices() {
+    return projectChoices(this.projectsEntry()?.projects ?? [], this.target);
+  }
+
+  // The project and machine shown: the first choice made once projects are known, then Johan's.
+  chosen(choices) {
+    if (!this.choice && choices.length > 0) {
+      this.choice = initialChoice(choices, {
+        target: this.target, task: this.task, focused: this.sample ? this.sample.focused : focusedPlace(),
+        lastProjectId: localStorage.getItem("launch.project"),
+      });
+    }
+    const project = choices.find((candidate) => candidate.id === this.choice?.projectId) ?? choices[0] ?? null;
+    return { project, machine: this.choice?.machine ?? "" };
+  }
+
+  choose(projectId, cx) {
+    const project = this.choices().find((candidate) => candidate.id === projectId);
+    if (!project) return;
+    const machines = machinesOf(project);
+    const machine = this.choice?.machineLocked || machines.includes(this.choice?.machine) ? this.choice.machine : machines[0] ?? "";
+    this.choice = { ...this.choice, projectId, machine };
+    cx.notify();
+  }
+
+  chooseMachine(machine, cx) {
+    this.choice = { ...this.choice, machine };
+    cx.notify();
+  }
+
+  // The chosen repo's main checkout, its branches and Herdr's worktrees folder, read on its machine.
+  loadPlace(project, machine, cx) {
+    const repo = repoOn(project, machine);
+    const key = placeKey(project, machine);
+    if (this.place?.key === key || this.sample || !repo.path || project.worktree === false || !machineReady(machine)) return;
+    this.place = { key, state: "loading" };
+    const on = machineOfKey(machine);
+    cx.spawn(async (cx) => {
+      let place;
+      try {
+        const main = (await checkout(repo.path, on)).main;
+        const [directory, branches] = await Promise.all([worktreesDirectory(on), localBranches(main, on)]);
+        place = { key, state: "ready", worktreesDirectory: directory, repoName: repoNameOf(main), branches };
+      } catch (error) {
+        place = { key, state: "failed", error: String(error?.message ?? error) };
+      }
+      if (this.place?.key === key) { this.place = place; cx.notify(); }
+    });
+  }
+
+  checkFolder(folder, machine, cx) {
+    if (!folder || this.sample || this.folders.has(folder) || this.folderWanted === folder) return;
+    this.folderWanted = folder;
+    cx.timer.after(FOLDER_CHECK_DELAY_MS, (cx) => {
+      if (this.folderWanted !== folder) return;
+      cx.spawn(async (cx) => {
+        try {
+          this.folders.set(folder, await folderExists(folder, machineOfKey(machine)));
+        } catch {
+          this.folders.set(folder, false);
+        }
+        if (this.folderWanted === folder) this.folderWanted = null;
+        cx.notify();
+      });
+    });
+  }
+
+  // Everything the form shows and sends, from the chosen project, the machine and the field.
+  form(cx) {
+    const choices = this.choices();
+    const { project, machine } = this.chosen(choices);
+    if (!project) return { choices, project: null };
+    if (cx) this.loadPlace(project, machine, cx);
+    const current = this.place?.key === placeKey(project, machine) ? this.place : null;
+    const place = this.sample ? this.sample.place : current?.state === "ready" ? current : null;
+    const preview = launchPreview({
+      project, machine, brief: this.brief, taskTitle: this.task?.title ?? "", issue: this.target?.issue ?? null, branchEdit: this.branchEdit,
+      worktreesDirectory: place?.worktreesDirectory ?? null, repoName: place?.repoName ?? null,
+    });
+    if (cx && preview.folder) this.checkFolder(preview.folder, machine, cx);
+    const offline = !this.sample && !machineReady(machine);
+    const problems = launchProblems({
+      brief: this.brief, preview,
+      branchExists: Boolean(preview.branch && place?.branches?.has(preview.branch)),
+      folderExists: this.sample ? this.sample.folderExists : this.folders.get(preview.folder) === true,
+    });
+    const lines = [...problems.lines];
+    if (offline) lines.unshift({ row: "project", text: `${machineLabel(machine)} est hors ligne`, tone: "ansi1" });
+    if (current?.state === "failed") lines.push({ row: "folder", text: current.error, tone: "ansi1" });
+    return { choices, project, machine, preview, lines, canLaunch: problems.canLaunch && !offline };
+  }
+
+  launch(cx) {
+    if (this.phase !== "form" || this.sample) return;
+    const form = this.form(null);
+    if (!form.project || !form.canLaunch) return;
+    const request = launchRequest({
+      id: randomUuid(), project: form.project, machine: form.machine, brief: this.brief, preview: form.preview,
+      taskId: this.task?.id ?? null, issue: this.target?.issue ?? null,
+    });
+    if (!form.project.adHoc) localStorage.setItem("launch.project", form.project.id);
+    localStorage.removeItem("launch.draft");
+    this.send(request, cx);
+  }
+
+  // The dialog says it shows the request before the worker can fail it, so that failure never toasts.
+  send(request, cx) {
+    this.request = request;
+    this.phase = "launching";
+    this.field.blur();
+    setShared(LAUNCH_SHOWN_KEY, request.id);
+    setShared(REQUESTS_KEY, addRequest(shared(REQUESTS_KEY), request, Date.now()));
+    run("benni-cockpit.launch-now");
+    this.watch?.cancel();
+    this.watch = cx.timer.every(PROGRESS_LOOK_MS, () => {
+      const entry = this.progress();
+      if (entry?.state === "done") {
+        this.watch.cancel();
+        this.closeDialog();
+      }
+    });
+    cx.notify();
+  }
+
+  retry(entry, cx) {
+    this.send(retryRequest(this.request, entry, randomUuid()), cx);
+  }
+
+  progress() {
+    if (this.sample) return null;
+    return this.request ? shared(LAUNCHES_KEY)?.[this.request.id] ?? null : null;
+  }
+
+  addTodo(cx) {
+    const form = this.form(null);
+    if (!form.project || !form.preview.title || this.sample) return;
+    const machine = form.machine;
+    const brief = this.brief.trim();
+    this.addError = "";
+    cx.spawn(async (cx) => {
+      const now = new Date().toISOString();
+      try {
+        await changeTasks(machineOfKey(machine), (file) => createTask(file, {
+          title: form.preview.title, brief, status: "todo", project: form.project.adHoc ? "" : form.project.id, machine, now,
+          order: topOfGroup(tasksCache(), machine, file, "todo"),
+        }).file, now);
+        localStorage.removeItem("launch.draft");
+        this.closeDialog();
+      } catch (error) {
+        this.addError = writeFailureText(String(error?.message ?? error), "Tâche non créée");
+        cx.notify();
+      }
+    });
+  }
+
+  onKey(event, cx) {
+    if (event.keystroke === "cmd-enter" && this.phase === "form") {
+      cx.stop_propagation();
+      this.launch(cx);
+    }
+  }
+
+  label(text, t) {
+    return div().text_size(11).font_semibold().text_color(t.muted).child(text);
+  }
+
+  chip(id, text, t, { chosen, disabled = false, tooltip = null, onPress }) {
+    return h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6).border_1().text_size(12)
+      .border_color(chosen ? t.accent : t.border).bg(chosen ? t.selected : t.surface).text_color(chosen ? t.foreground : t.muted)
+      .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+      .when(disabled, (el) => el.opacity(0.4))
+      .when(!disabled && !chosen, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
+      .when(!disabled, (el) => el.on_click((_e, cx) => onPress(cx)))
+      .child(text);
+  }
+
+  projectChips(form, t) {
+    const locked = this.phase !== "form";
+    return h_flex().flex_wrap().gap(6).children(form.choices.map((project) => this.chip(`launch-project-${project.id || "repo"}`, project.name, t, {
+      chosen: project === form.project, disabled: locked && project !== form.project, onPress: (cx) => this.choose(project.id, cx),
+    })));
+  }
+
+  machineChips(form, t) {
+    const keys = machinesOf(form.project);
+    if (keys.length < 2 && !this.choice?.machineLocked) return null;
+    const shown = this.choice?.machineLocked ? [form.machine] : keys;
+    return v_flex().gap(6)
+      .child(this.label("Machine", t))
+      .child(h_flex().flex_wrap().gap(6).children(shown.map((key) => {
+        const away = !this.sample && !machineReady(key);
+        return this.chip(`launch-machine-${key || "here"}`, machineLabel(key), t, {
+          chosen: key === form.machine, disabled: away && key !== form.machine, tooltip: away ? `${key} est hors ligne` : null,
+          onPress: (cx) => this.chooseMachine(key, cx),
+        });
+      })));
+  }
+
+  briefField(t) {
+    return v_flex().gap(4)
+      .child(this.label("Que doit faire Claude ?", t))
+      .child(div().px(10).py(8).rounded(7).bg(t.surface).border_1().border_color(this.fieldFocused ? t.accent + "80" : t.input)
+        .child(Textarea.new(this.field).w_full().text_size(13).text_color(t.foreground)))
+      .child(div().text_size(11).text_color(t.dim).child("La première ligne devient le titre."));
+  }
+
+  problemLines(form, row, t) {
+    return form.lines.filter((line) => line.row === row).map((line) => div().pl(LABEL_WIDTH).text_size(11).whitespace_normal()
+      .text_color(line.tone === "ansi1" ? t.ansi1 : t.muted).child(line.text));
+  }
+
+  infoRow(label, value, t) {
+    return h_flex().min_h(20).gap(0).items_center().text_size(11.5)
+      .child(div().w(LABEL_WIDTH).flex_none().text_color(t.dim).child(label))
+      .child(value);
+  }
+
+  link(id, text, t, onPress) {
+    return div().id(id).flex_none().text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.underline())
+      .on_click((_e, cx) => onPress(cx)).child(text);
+  }
+
+  editBranch(branch, cx) {
+    this.branchEdit = branch ?? "";
+    this.branchInput.set_value(this.branchEdit);
+    this.branchInput.focus();
+    cx.notify();
+  }
+
+  branchRow(form, t) {
+    const { preview } = form;
+    if (preview.inPlace) return null;
+    const editable = this.phase === "form";
+    if (this.branchEdit === null || !editable) {
+      return this.infoRow("Branche", h_flex().flex_1().min_w(0).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(preview.branch ?? "…"))
+        .when(editable, (el) => el.child(this.link("launch-branch-edit", "Modifier", t, (cx) => this.editBranch(preview.branch, cx)))), t);
+    }
+    return v_flex().gap(4)
+      .child(this.infoRow("Branche", h_flex().flex_1().min_w(0).h(30).px(10).items_center().rounded(7).bg(t.surface).border_1().border_color(t.input)
+        .child(Input.new(this.branchInput).w_full().h_full().text_size(12).text_color(t.foreground)), t))
+      .child(h_flex().pl(LABEL_WIDTH).gap(8).items_center()
+        .child(div().text_size(11).text_color(t.dim).child("Nom libre : il ne suit plus le titre."))
+        .child(this.link("launch-branch-reset", "Rétablir", t, (cx) => { this.branchEdit = null; cx.notify(); })));
+  }
+
+  derivedRows(form, t) {
+    const { preview } = form;
+    return v_flex().gap(2)
+      .child(this.infoRow("Titre", div().flex_1().min_w(0).truncate().text_color(preview.title ? t.foreground : t.dim).child(preview.title || "…"), t))
+      .children([this.branchRow(form, t)].filter(Boolean))
+      .children(this.problemLines(form, "branch", t))
+      .child(this.infoRow("Dossier", div().flex_1().min_w(0).text_ellipsis_middle().overflow_hidden().whitespace_nowrap().text_size(11).text_color(t.dim).child(preview.folder ?? "…"), t))
+      .child(div().pl(LABEL_WIDTH).text_size(11).text_color(t.dim).child(preview.from))
+      .children(this.problemLines(form, "folder", t));
+  }
+
+  footer(form, t) {
+    const shortcut = window()?.platform === "macos" ? "⌘↵" : "Ctrl+↵";
+    return v_flex().gap(6)
+      .when(Boolean(this.addError), (el) => el.child(div().text_size(11).text_color(t.ansi1).whitespace_normal().child(this.addError)))
+      .child(h_flex().justify_end().gap(8)
+        .when(!this.task, (el) => el.child(textButton("launch-add", "Ajouter à faire", "plain", t, (cx) => this.addTodo(cx), { disabled: !form.preview.title })))
+        .child(textButton("launch-go", "Lancer", "primary", t, (cx) => this.launch(cx), { disabled: !form.canLaunch, shortcut })));
+  }
+
+  formBody(form, t) {
+    return v_flex().flex_1().min_h(0).gap(12)
+      .child(v_flex().gap(6).child(this.label("Projet", t)).child(this.projectChips(form, t)).children(this.problemLines(form, "project", t))
+        .children((this.projectsEntry()?.errors ?? []).map((error) => div().text_size(11).text_color(t.dim).whitespace_normal().child(error))))
+      .children([this.machineChips(form, t)].filter(Boolean))
+      .child(this.briefField(t))
+      .child(this.derivedRows(form, t));
+  }
+
+  stepLine(line, t) {
+    const mark = line.state === "done" ? div().text_color(t.done).child("✓")
+      : line.state === "failed" ? div().text_color(t.ansi1).child("✗")
+      : svg(ICONS.spinner).size(12).text_color(t.working).spin(900);
+    return v_flex().gap(2)
+      .child(h_flex().h(22).gap(8).items_center().text_size(12)
+        .child(h_flex().w(16).flex_none().justify_center().child(mark))
+        .child(div().flex_1().min_w(0).truncate().text_color(line.state === "failed" ? t.ansi1 : t.foreground).child(line.text)))
+      .when(Boolean(line.error) && line.error !== line.text, (el) => el.child(div().pl(24).text_size(11).text_color(t.ansi1).whitespace_normal().child(line.error)));
+  }
+
+  // While it launches: what was asked, as plain text, then the worker's checklist.
+  launchingBody(form, entry, t) {
+    const checklist = launchChecklist(entry ?? { taskId: this.task?.id ?? null, state: "running", steps: [] });
+    return v_flex().flex_1().min_h(0).gap(14)
+      .child(v_flex().gap(2)
+        .child(this.infoRow("Projet", div().flex_1().min_w(0).truncate().text_color(t.foreground).child(form.project?.name ?? ""), t))
+        .child(this.derivedRows(form, t)))
+      .child(v_flex().gap(4)
+        .child(div().text_size(13).font_semibold().child(checklist.heading))
+        .children(checklist.lines.map((line) => this.stepLine(line, t))));
+  }
+
+  launchingFooter(entry, t) {
+    if (entry?.state !== "failed") return null;
+    const { canRetry } = launchChecklist(entry);
+    return h_flex().justify_end().gap(8)
+      .child(textButton("launch-close", "Fermer", "plain", t, () => this.closeDialog()))
+      .when(canRetry, (el) => el.child(textButton("launch-retry", "Réessayer", "primary", t, (cx) => this.retry(entry, cx))));
+  }
+
+  // No project declared and no issue to work on: where to declare them.
+  noProjectBody(t) {
+    const entry = this.projectsEntry();
+    const path = `${appHome()}/${PROJECTS_FILE}`;
+    const unreadable = entry?.state === "invalid";
+    return v_flex().flex_1().min_h(0).gap(8)
+      .child(div().text_size(13).text_color(unreadable ? t.ansi1 : t.foreground).whitespace_normal()
+        .child(unreadable ? `projects.json illisible : ${entry.error}` : "Aucun projet déclaré."))
+      .child(div().text_size(12).text_color(t.muted).whitespace_normal()
+        .child("Déclare tes projets dans benni/projects.json : dépôt par machine, sous-dossier, préfixe de branche, base."))
+      .child(div().flex_1())
+      .child(h_flex().justify_end().gap(8)
+        .child(textButton("launch-copy-path", "Copier le chemin", "plain", t, (cx) => cx.write_to_clipboard(path)))
+        .child(textButton("launch-none-close", "Fermer", "primary", t, () => this.closeDialog())));
+  }
+
+  frame(id, body, t) {
+    return v_flex().id(id).size_full().min_h(0).px(20).pt(18).pb(16).gap(14).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().text_size(15).font_semibold().child("Nouvel agent"))
+        .child(iconButton(`${id}-close`, ICONS.close, "Fermer", t, () => this.closeDialog())))
+      .children(body);
+  }
+
+  view(cx, t) {
+    const form = this.form(cx);
+    if (!form.project) return this.frame("cockpit-launch", [this.noProjectBody(t)], t);
+    if (this.phase === "launching") {
+      const entry = this.progress();
+      return this.frame("cockpit-launch", [this.launchingBody(form, entry, t), this.launchingFooter(entry, t)].filter(Boolean), t);
+    }
+    return this.frame("cockpit-launch", [this.formBody(form, t), this.footer(form, t)], t);
+  }
+
+  // Under `herdr-app check`: the form (branch typed by hand, a validation line), a launch under way,
+  // a failed one, and the dialog without any project.
+  checkViews(cx, t) {
+    const views = [];
+    this.branchEdit = null;
+    views.push(this.view(cx, t));
+    this.branchEdit = "feat/a..b";
+    views.push(this.view(cx, t));
+    this.branchEdit = null;
+    const form = this.form(cx);
+    this.phase = "launching";
+    for (const entry of this.sample.entries) views.push(this.frame("cockpit-launch-check", [this.launchingBody(form, entry, t), this.launchingFooter(entry, t)].filter(Boolean), t));
+    this.phase = "form";
+    views.push(this.frame("cockpit-launch-none", [this.noProjectBody(t)], t));
+    return v_flex().children(views);
+  }
+
+  render(cx) {
+    const t = theme();
+    const body = this.sample ? this.checkViews(cx, t) : this.view(cx, t);
+    return div().size_full().track_focus(this.handle).on_key_down((event, cx) => this.onKey(event, cx)).child(body);
+  }
+}

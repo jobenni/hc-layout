@@ -9,7 +9,7 @@ import { tasksCache, changeTasks } from "./tasks-store.js";
 import { createTask, transition, canApply } from "./tasks.js";
 import { topOfGroup } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, taskKey } from "./task-links.js";
-import { repoOn, titleFromBrief, branchFromTitle, uniqueBranch, isValidBranchName, folderIn } from "./projects.js";
+import { repoOn, titleFromBrief, branchFromTitle, uniqueBranch, isValidBranchName, folderIn, adHocProject } from "./projects.js";
 import { readProjects, readContext } from "./projects-store.js";
 import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, randomUuid } from "./launch-plan.js";
 import {
@@ -43,19 +43,24 @@ const refuseUnless = (task, action) => {
 const messageOf = (error) => String(error?.message ?? error);
 const nowIso = () => new Date().toISOString();
 
-// Like the shipped New worktree dialog, gh-issues and routines: Herdr's worktrees.directory, ~ being the machine's home.
-async function worktreesDirectory(machine) {
+/** Like the shipped New worktree dialog and routines: Herdr's worktrees.directory, ~ being the machine's home. */
+export async function worktreesDirectory(machine) {
   let directory = "~/.herdr/worktrees";
   try { directory = JSON.parse(await readTextFile(`${appHome()}/settings.json`) ?? "{}")?.worktrees?.directory ?? directory; } catch {}
   return directory.replace(/^~(?=$|\/)/, await machineHome(machine)).replace(/\/+$/, "");
 }
 
-const repoNameOf = (mainPath) => mainPath.replace(/\/+$/, "").split("/").pop();
+/** The folder a worktree of this main checkout goes under, in Herdr's worktrees folder. */
+export const repoNameOf = (mainPath) => mainPath.replace(/\/+$/, "").split("/").pop();
 
 export class Launcher {
-  /** agentsModel(): the worker's shared("benni.cockpit.agents"). */
-  constructor({ agentsModel }) {
+  /**
+   * agentsModel(): the worker's shared("benni.cockpit.agents"). onUnseenFailure(requestId): a launch
+   * failed while no dialog showed it (its toast is posted).
+   */
+  constructor({ agentsModel, onUnseenFailure = () => {} }) {
     this.agentsModel = agentsModel;
+    this.onUnseenFailure = onUnseenFailure;
     this.busy = new Set(); // task keys with an operation under way
     this.resumingAll = false;
   }
@@ -185,7 +190,8 @@ export class Launcher {
 
   /**
    * request: { id, machine (key), projectsMachine (key, "" by default), projectId, brief, title?,
-   * branch?, taskId?, issueUrl?, focus? }. The task first (À faire), then the worktree, then the
+   * branch?, taskId?, issueUrl?, focus? }; projectId "" with repoPath: an issue's repo that no
+   * project declares, launched with every project default. The task first (À faire), then the worktree, then the
    * task En cours with its new session, then the space and its agent.
    */
   async launch(request) {
@@ -199,8 +205,10 @@ export class Launcher {
     try {
       if (!machineIsReady(machine)) throw new Error(offlineText(machine));
       const projectsMachine = machineOfKey(request.projectsMachine ?? "");
-      const project = (await readProjects(projectsMachine)).projects.find((candidate) => candidate.id === request.projectId);
-      if (!project) throw new Error(`le projet « ${request.projectId} » n'est pas déclaré.`);
+      const project = request.projectId
+        ? (await readProjects(projectsMachine)).projects.find((candidate) => candidate.id === request.projectId)
+        : request.repoPath ? adHocProject(request.repoPath, machineKey) : null;
+      if (!project) throw new Error(`le projet « ${request.projectId ?? ""} » n'est pas déclaré.`);
       const repo = repoOn(project, machineKey);
       if (repo.error) throw new Error(repo.error);
 
@@ -258,7 +266,7 @@ export class Launcher {
       }));
 
       const sessionId = randomUuid();
-      const context = await readContext(projectsMachine, project.id);
+      const context = project.id ? await readContext(projectsMachine, project.id) : "";
       task = await this.writeTask(machineKey, task.id, (current, file) => transition(current, "start", nowIso(), {
         sessionId, terminal: null, branch, folder, topOrder: topOfGroup(tasksCache(), machineKey, file, "running"),
       }));
@@ -287,6 +295,7 @@ export class Launcher {
   toastLaunchFailure(requestId, taskId, reason) {
     if (shared(LAUNCH_SHOWN_KEY) === requestId) return;
     notify(launchFailedNotice(taskId, reason));
+    this.onUnseenFailure(requestId);
   }
 
   /** Runs `body(entry, task)` for a task, with its key busy meanwhile; failures end in the entry. */

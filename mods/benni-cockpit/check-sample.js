@@ -38,7 +38,36 @@ export function checkSample(now) {
   return {
     agents, model, hook, offline: ["wsl"], expanded: ["t1", "t4", "t5"], hovered: "t7", ghost: "t9",
     tasks: sampleTasks(now), hoveredTask: "|16", openTask: "|17", targetMachine: null, targetAway: false,
-    tasksView: { checkStates: true },
+    tasksView: { checkStates: true, cardStates: sampleCards() },
+    terminals: [], launches: sampleLaunches(now), requests: {},
+    // Rows drawn as hovered, so every status button is built: Pause (calm and armed), Relancer,
+    // Reprendre, Nettoyer; and the rows that carry a Nettoyer card.
+    hoveredTasks: ["|12", "|15", "|9", "|11"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
+  };
+}
+
+// One Nettoyer card in each phase, on the paused tasks 30 to 35.
+function sampleCards() {
+  const files = [{ code: "M", path: "src/parser.ts" }, { code: "A", path: "src/lexer.ts" }, { code: "??", path: "notes/bench.md" }, { code: "D", path: "old/format.ts" }];
+  return {
+    "|30": { phase: "checking", text: "Vérification du worktree…" },
+    "|31": { phase: "clean", worktree: "/Users/x/.herdr/worktrees/hc-layout/feat-bench-parseur", keeps: "La branche feat/bench-parseur et ses commits restent." },
+    "|32": { phase: "dirty", title: "9 fichiers non commités", files, more: "+ 5 autres", worktree: "/w/hc-layout/feat-x" },
+    "|33": { phase: "in-place" },
+    "|34": { phase: "running", text: "Suppression du worktree…" },
+    "|35": { phase: "error", error: "Nettoyage impossible : le dossier /w/x n'existe plus." },
+  };
+}
+
+// The worker's progress: a pause under way, a failed reprise, a vanished worktree, a failed launch.
+function sampleLaunches(now) {
+  const entry = (id, kind, taskId, state, error = "") => ({ id, kind, machine: "", taskId, state, steps: [], error, startedAt: now - 1000, endedAt: null });
+  return {
+    a: entry("a", "pause", 14, "running"),
+    b: entry("b", "resume", 9, "failed", "la tâche n'a pas de dossier."),
+    c: entry("c", "resume", 11, "failed", "Le worktree a disparu : /w/hc-layout/feat-bench-parseur."),
+    d: entry("d", "launch", 17, "failed", "le projet « eve » n'est pas déclaré."),
+    e: { ...entry("e", "resume-all", null, "running"), steps: [{ key: "resume-all", state: "running", text: "Reprise 1/2…", error: "" }] },
   };
 }
 
@@ -62,10 +91,35 @@ function sampleTasks(now) {
         task(17, "todo", { title: "Corriger le cast de since", brief: "Le champ since arrive en secondes depuis les vieux cœurs." }),
         task(11, "paused", { title: "Bench du parseur", project: "hc-layout", branch: "feat/bench-parseur" }),
         task(21, "idea", { title: "Badge Dock pour les questions", addedBy: "s-t4", createdAt: iso(now - 3600000) }),
+        task(15, "running", { title: "Migration tasks.json v2", project: "hc-layout", branch: "feat/tasks-v2", sessionId: "s-t7", terminal: "t7" }),
+        ...[30, 31, 32, 33, 34, 35].map((id) => task(id, "paused", { title: `Tâche à nettoyer ${id}`, project: "hc-layout", branch: `feat/nettoyage-${id}`, sessionId: `s-${id}` })),
         ...closed,
       ],
     },
     wsl: { state: "offline", error: "wsl n'est pas connectée", everRead: true, tasks: [task(3, "todo", { title: "Lire le mergeStatus ADO", machine: "wsl" })] },
     nas: { state: "invalid", error: "Unexpected token } in JSON at position 12", everRead: true, tasks: [task(1, "todo", { title: "Ancienne tâche" })] },
+  };
+}
+
+// What the launch dialog draws under `herdr-app check`: an issue whose repo no project declares,
+// two projects, a known worktrees folder, and two launches (one under way, one failed).
+export function launchSample() {
+  const step = (key, state, text, error = "") => ({ key, state, text, error });
+  return {
+    target: { issue: { url: "https://github.com/j/x/issues/42", number: 42, title: "Le cast de since", machine: "", repo: "/Users/x/Code/x", prompt: "Traite l'issue https://github.com/j/x/issues/42" } },
+    projects: {
+      state: "ready", error: "", errors: ["Projet 3 : « name » manque."],
+      projects: [
+        { id: "hc", name: "hc-layout", repo: { "": "/Users/x/Code/hc-layout", wsl: "/home/x/hc-layout" }, subfolder: "", branchPrefix: "feat/", baseRef: "origin/main", worktree: true },
+        { id: "eve", name: "eve", repo: { "": "/Users/x/Code/eve" }, subfolder: "", branchPrefix: "", baseRef: "origin/HEAD", worktree: false },
+      ],
+    },
+    focused: { machine: "", folder: "/Users/x/Code/x" },
+    place: { worktreesDirectory: "/Users/x/.herdr/worktrees", repoName: "x", branches: new Set(["issue-42-le-cast-de-since"]) },
+    folderExists: false,
+    entries: [
+      { id: "r1", kind: "launch", taskId: 19, state: "running", steps: [step("task", "done", "Tâche 19 créée"), step("worktree", "done", "Worktree créé depuis origin/main"), step("space", "done", "Space « 19 · Le cast de since »"), step("agent", "running", "Claude démarre…")] },
+      { id: "r2", kind: "launch", taskId: 19, state: "failed", steps: [step("task", "done", "Tâche 19 créée"), step("worktree", "failed", "Création du worktree depuis origin/main…", "fatal: a branch named 'x' already exists"), step("space", "pending", ""), step("agent", "pending", "")] },
+    ],
   };
 }

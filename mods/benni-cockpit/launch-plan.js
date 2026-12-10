@@ -6,8 +6,8 @@ export function worktreeFolder(directory, repoName, branch) {
   return `${directory.replace(/\/+$/, "")}/${repoName}/${branch.replaceAll("/", "-")}`;
 }
 
-/** Repeated from benni-routines runs.js (and gh-issues main.js): claude through the person's own
- *  shell, so a `claude` function or alias in their rc file applies. */
+/** Repeated from benni-routines runs.js: claude through the person's own shell, so a `claude`
+ *  function or alias in their rc file applies. */
 export const CLAUDE_VIA_LOGIN_SHELL = [
   'case "${SHELL##*/}" in',
   '  fish) exec "$SHELL" -c \'claude $argv\' -- "$@" ;;',
