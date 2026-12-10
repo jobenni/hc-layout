@@ -176,17 +176,21 @@ export class Launcher {
     }
   }
 
-  /** Opens the task's space with its agent and waits for it; the agent's terminal is written to the task. */
-  async openAgentSpace(entry, { machineKey, task, folder, argv, priming, focus }) {
+  /**
+   * Opens the task's space with its agent started on `sessionId` and waits for it. Only once the
+   * agent shows are its session and terminal written to the task: a session Claude never started
+   * is never recorded, so the row offers Relancer rather than a --resume that cannot work.
+   */
+  async openAgentSpace(entry, { machineKey, task, sessionId, folder, argv, priming, focus }) {
     const machine = machineOfKey(machineKey);
     const tab = tabName(task.id, task.title);
     entry = this.step(entry, "space", "running", { tab });
     run("space.new", { name: tab, folder, machine: machineKey, tab, argv, ...(priming ? { task: priming } : {}), focus });
     entry = this.step(entry, "space", "done", { tab });
     entry = this.step(entry, "agent", "running", {});
-    const address = await this.waitForAgent(task.sessionId);
+    const address = await this.waitForAgent(sessionId);
     if (!address) return { entry: this.step(entry, "agent", "failed", {}, stepText("agent", "failed", {})), appeared: false };
-    await this.writeTask(machineKey, task.id, (current) => ({ ...current, terminal: bareTerminal(machine, address), updatedAt: nowIso() }));
+    await this.writeTask(machineKey, task.id, (current) => ({ ...current, sessionId, terminal: bareTerminal(machine, address), updatedAt: nowIso() }));
     return { entry: this.step(entry, "agent", "done", {}), appeared: true };
   }
 
@@ -270,11 +274,11 @@ export class Launcher {
       const sessionId = randomUuid();
       const context = project.id ? await readContext(projectsMachine, project.id) : "";
       task = await this.writeTask(machineKey, task.id, (current, file) => transition(current, "start", nowIso(), {
-        sessionId, terminal: null, branch, folder, topOrder: topOfGroup(tasksCache(), machineKey, file, "running"),
+        sessionId: null, terminal: null, branch, folder, topOrder: topOfGroup(tasksCache(), machineKey, file, "running"),
       }));
       const tab = tabName(task.id, task.title);
       const opened = await this.openAgentSpace(entry, {
-        machineKey, task, folder,
+        machineKey, task, sessionId, folder,
         argv: newSessionArgv(sessionId, tab),
         priming: primingMessage({ projectName: project.name, context, brief: task.brief || task.title, issueUrl: request.issueUrl }),
         focus: request.focus !== false,
@@ -369,11 +373,11 @@ export class Launcher {
       const context = project ? await readContext(projectsMachine, project.id).catch(() => "") : "";
       const written = await this.writeTask(machineKey, task.id, (current, file) => ({
         ...transition(current, "resume", nowIso(), { topOrder: topOfGroup(tasksCache(), machineKey, file, "running") }),
-        sessionId, folder,
+        folder,
       }));
       const tab = tabName(written.id, written.title);
       const opened = await this.openAgentSpace(entry, {
-        machineKey, task: written, folder,
+        machineKey, task: written, sessionId, folder,
         argv: relaunch ? newSessionArgv(sessionId, tab) : resumeArgv(sessionId),
         priming: relaunch ? primingMessage({ projectName: project?.name, context, brief: written.brief || written.title }) : null,
         focus: request.focus !== false,
