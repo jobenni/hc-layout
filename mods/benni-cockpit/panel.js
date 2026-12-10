@@ -57,10 +57,7 @@ const RECORDING_REFRESH_MS = 15000; // a recording's minutes in its strip (desig
 
 const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
 const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
-const focusPane = (pane) => {
-  run("benni-routines.close");
-  run("pane.focus", { pane });
-};
+const focusPane = (pane) => run("pane.focus", { pane });
 
 function storedList(name) {
   try {

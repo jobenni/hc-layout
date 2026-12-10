@@ -233,8 +233,8 @@ const WORKSPACES_RELOAD = 20000;
 const workspaceDropKey = (machine, workspaceId) => `ws:${machineKey(machine)}:${workspaceId}`;
 // The settings open on the workspaces of the machine whose tab was right-clicked (benni-settings reads this key).
 // The Routines screen covers the work column: a session or space picked here closes it, even the one already focused.
-const showPane = (pane) => { run("benni-routines.close"); run("pane.focus", { pane }); };
-const showSpace = (id) => { run("benni-routines.close"); run("space.select", { id }); };
+const showPane = (pane) => run("pane.focus", { pane });
+const showSpace = (id) => run("space.select", { id });
 
 const SETTINGS_MACHINE_KEY = "benni.settings.machine";
 const openSettings = (machine) => {

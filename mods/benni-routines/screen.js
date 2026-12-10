@@ -1,10 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, Select, Popup } from "gpui-base";
-import { props, theme, closeOverlay, pickFolder, exec, checking, nextCommand, machines, focused } from "herdr";
+import { props, theme, pickFolder, exec, checking, nextCommand, machines, run } from "herdr";
 import { readStore, readAllStores, changeRoutines, changeRuns, syncStore, storeState, clockOf, blankRoutine, MODELS, EFFORTS, DEFAULT_KEPT_RUNS } from "./store.js";
 import { PRESETS, WEEKDAYS, INTERVAL_MAX_MINUTES, describeSchedule, scheduleError, normalizeSchedule, timesOf, nextRunOf, formatWhen, formatDuration, startOfMinute } from "./schedule.js";
 import { startRun, purgeOldRuns, focusRunTab, resumeInTab, closeRunTab, cleanWorktree, removeRunFiles } from "./runs.js";
-import { workColumnBounds, screenTarget } from "./scheduler.js";
+import { screenTarget, findScreenPane } from "./scheduler.js";
 
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CLOCK = "mods/workspace-chrome/clock.svg";
@@ -22,20 +22,14 @@ const EFFORT_THUMB = 16;
 const EFFORT_GROOVE = 6;
 const EFFORT_DOT = 4;
 const LIST_WIDTH = 340;
-const LAYOUT_CHECK_MS = 1000;
-const FOCUS_CHECK_MS = 150;
 const STATUS_LABEL = { running: "En cours", done: "Terminé", failed: "Échec", missed: "Manqué" };
 const EDITOR_TABS = [{ id: "general", label: "Général" }, { id: "schedule", label: "Planification" }, { id: "options", label: "Options" }];
 
 const effortColor = (t, effort) => ({ low: t.ansi4, medium: t.ansi6, high: t.ansi2, xhigh: t.ansi3, max: t.ansi1 }[effort] ?? t.dim);
 const statusColor = (t, status) => ({ running: t.working, done: t.ansi2, failed: t.ansi1, missed: t.dim }[status] ?? t.dim);
-const focusKey = () => {
-  const now = focused();
-  return now ? `${now.space}/${now.tab}/${now.pane}` : null;
-};
 const firstLine = (text) => (text ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 
-/** The Routines screen: over the whole work column, routines on the left, their runs on the right. */
+/** The Routines screen: a tab's only pane, routines on the left, their runs on the right. */
 export class RoutinesScreen {
   init(cx) {
     this.handle = cx.focus_handle();
@@ -67,15 +61,11 @@ export class RoutinesScreen {
     this.draggingEffort = false;
     this.modelMenu = { open: false, highlighted: 0, trigger: cx.focus_handle(), list: cx.focus_handle() };
     if (checking()) return;
-    cx.timer.every(LAYOUT_CHECK_MS, () => this.closeWhenColumnMoved());
-    this.focusAtOpen = focusKey();
-    cx.timer.every(FOCUS_CHECK_MS, () => this.closeWhenFocusMoved());
-    // Shown copies of this mod all hear its commands: the scheduler opens the screen, the screen
-    // follows a toast's run and closes on `benni-routines.close`.
+    // Shown copies of this mod all hear its commands: the scheduler shows the screen, the screen
+    // follows a toast's run or a sidebar routine.
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "close") { this.close(); return; }
         if (command === "open-target" || command === "open-run") this.showTarget(screenTarget(), cx);
       }
     });
@@ -102,7 +92,8 @@ export class RoutinesScreen {
   }
 
   close() {
-    closeOverlay(props().overlay);
+    const pane = props()?.pane ?? findScreenPane()?.pane;
+    if (pane) run("pane.close", { pane });
   }
 
   // This computer, then every machine Herdr knows or whose routines were read.
@@ -139,19 +130,6 @@ export class RoutinesScreen {
     promise.catch((error) => { this.note = { text: `Enregistrement impossible : ${error?.message ?? error}`, error: true }; cx.notify(); });
   }
 
-  // The screen was sized for the window and sidebar it opened over.
-  closeWhenColumnMoved() {
-    const { viewport, x } = props();
-    const now = workColumnBounds();
-    if (!viewport) return;
-    if (now.viewport.width !== viewport.width || now.viewport.height !== viewport.height || Math.round(now.x) !== Math.round(x)) this.close();
-  }
-
-  // A session picked in the sidebar (another space, tab or pane) is shown at once, screen closed.
-  closeWhenFocusMoved() {
-    if (this.focusAtOpen !== null && focusKey() !== this.focusAtOpen) this.close();
-  }
-
   onKey(event, cx) {
     if (event.key !== "escape") return;
     cx.stop_propagation();
@@ -163,8 +141,6 @@ export class RoutinesScreen {
     } else if (this.editing) {
       this.editing = null;
       this.handle.focus();
-    } else {
-      this.close();
     }
     cx.notify();
   }
@@ -346,8 +322,7 @@ export class RoutinesScreen {
   }
 
   goToTab(record, cx) {
-    if (focusRunTab(this.machine, record)) this.close();
-    else { this.note = { text: "L'onglet de ce run est fermé.", error: true }; cx.notify(); }
+    if (!focusRunTab(this.machine, record)) { this.note = { text: "L'onglet de ce run est fermé.", error: true }; cx.notify(); }
   }
 
   resume(record, cx) {
@@ -355,7 +330,6 @@ export class RoutinesScreen {
     cx.spawn(async (cx) => {
       const problem = await resumeInTab(machine, record);
       if (problem) { this.note = { text: `Reprise impossible : ${problem}`, error: true }; cx.notify(); }
-      else this.close();
     });
   }
 
@@ -389,7 +363,6 @@ export class RoutinesScreen {
     const { writable, why } = this.reach();
     return v_flex().id("routines-screen").size_full().bg(t.canvas).text_color(t.foreground).text_size(13)
       .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().id("routines-header").h(42).flex_none().px(14).gap(10).items_center().bg(t.chrome).border_b(1).border_color(t.border)
         .child(svg(CLOCK).size(15).text_color(t.accent))
         .child(div().text_size(14).font_semibold().child("Routines"))
@@ -397,9 +370,8 @@ export class RoutinesScreen {
           .child(`${routines.length} routine${routines.length > 1 ? "s" : ""}${running ? ` · ${running} en cours` : ""}`))
         .child(this.machinePicker(t))
         .child(div().flex_1())
-        .child(div().text_size(11).text_color(t.dim).child("Esc pour fermer"))
         .child(h_flex().id("routines-close").size(26).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
-          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Fermer (Esc)")
+          .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Fermer")
           .on_click(() => this.close()).child(svg(CLOSE).size(12))))
       .when(!writable, (el) => el.child(div().flex_none().mx(8).mt(8).px(10).py(6).rounded(7).bg(t.ansi1 + "12").border_1().border_color(t.ansi1 + "55")
         .text_size(11.5).text_color(t.ansi1).child(why)))
