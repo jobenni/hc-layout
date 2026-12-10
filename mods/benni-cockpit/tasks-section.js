@@ -357,8 +357,9 @@ export class TasksSection {
       .when(Boolean(line.project && line.branch), (el) => el.child(div().flex_none().child("·")))
       .when(Boolean(line.branch), (el) => el.child(svg(ICONS.gitBranch).size(11).flex_none().text_color(t.dim))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(line.branch)))
-      .when(!line.branch, (el) => el.child(div().flex_1()))
+      .when(Boolean(line.proposed && line.project && !line.branch), (el) => el.child(div().flex_none().child("·")))
       .when(line.proposed, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("proposée par un agent")))
+      .when(!line.branch, (el) => el.child(div().flex_1()))
       .children([tag].filter(Boolean));
     const opened = this.open.has(key) && !live;
     const brief = opened && v_flex().pl(TASK_INDENT).pb(6).gap(4)
