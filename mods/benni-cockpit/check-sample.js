@@ -56,7 +56,7 @@ function sampleDisks(now) {
       { name: null, layout: "ready" }, { name: "eve", layout: "ready" }, { name: "vps", layout: "ready" },
       { name: "pc", layout: "ready" }, { name: "nas", layout: "loading" }, { name: "wsl", layout: "unavailable" },
     ],
-    disks: { "": read(142e9, 12), eve: read(38e9, 1), vps: read(12e9, 1), pc: read(0, 1, "ni sh ni PowerShell ne répondent") },
+    disks: { "": read(142e9, 12), eve: read(38e9, 1), vps: read(12e9, 1), pc: { totalBytes: null, freeBytes: null, at: null, error: "ni sh ni PowerShell ne répondent" } },
   };
 }
 

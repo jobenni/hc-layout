@@ -128,7 +128,7 @@ test("a machine not read yet is loading, an offline one is offline whatever was 
   const machines = [here, { name: "nas", layout: "loading" }, { name: "vps", layout: "unavailable" }, { name: "pc", layout: "ready" }];
   const disks = {
     vps: { totalBytes: 100e9, freeBytes: 10e9, at: READ_AT, error: "" },
-    pc: { totalBytes: 100e9, freeBytes: 60e9, at: READ_AT, error: "ni sh ni PowerShell ne répondent" },
+    pc: { totalBytes: null, freeBytes: null, at: null, error: "ni sh ni PowerShell ne répondent" },
   };
   const rows = diskRows({ machines, disks, now: READ_AT }).rows;
   assert.deepEqual(rows.map((row) => [row.name, row.state, row.tooltip]), [
@@ -146,4 +146,11 @@ test("the title says how old the reads are only once the oldest shown read is ol
   assert.equal(diskRows({ machines, disks, now: READ_AT + 8 * MINUTE }).staleText, null);
   assert.equal(diskRows({ machines, disks, now: READ_AT + 10 * MINUTE }).staleText, "il y a 12 min");
   assert.equal(diskRows({ machines: [here], disks: {}, now: READ_AT }).staleText, null);
+});
+
+test("a read that fails after a good one keeps the last figures, and the title ages from the good one", () => {
+  const disks = { "": { totalBytes: 494999999999, freeBytes: 142999999999, at: READ_AT, error: "df a échoué (code 1)" } };
+  const later = diskRows({ machines: [here], disks, now: READ_AT + 15 * MINUTE });
+  assert.deepEqual([later.rows[0].state, later.rows[0].freeText, later.rows[0].tooltip], ["read", "142 Go", "352 Go utilisés sur 494 Go · lu à 14:32"]);
+  assert.equal(later.staleText, "il y a 15 min");
 });

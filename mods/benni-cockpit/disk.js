@@ -86,8 +86,9 @@ const clockText = (at) => {
 function rowOf(key, layout, disk) {
   const row = { key, name: key || "Cet ordinateur" };
   if (layout === "unavailable") return { ...row, state: "offline", tooltip: null };
-  if (disk?.error) return { ...row, state: "failed", tooltip: `Lecture impossible : ${disk.error}` };
-  if (!(disk?.totalBytes > 0)) return { ...row, state: "loading", tooltip: null };
+  if (!(disk?.totalBytes > 0)) {
+    return disk?.error ? { ...row, state: "failed", tooltip: `Lecture impossible : ${disk.error}` } : { ...row, state: "loading", tooltip: null };
+  }
   const usedBytes = disk.totalBytes - disk.freeBytes;
   return {
     ...row, state: "read", level: diskLevel(disk.freeBytes), usedPercent: Math.round((usedBytes / disk.totalBytes) * 100),
@@ -98,8 +99,9 @@ function rowOf(key, layout, disk) {
 /**
  * The Disques footer: one row per machine of `machines` (herdr's machines()), this computer first,
  * from `disks` (shared "benni.cockpit.disks": { [machineKey]: { totalBytes, freeBytes, at, error } }).
- * A row's state is "read", "loading", "offline" or "failed". `staleText` (« il y a 12 min ») is set
- * once the oldest shown read is older than two read intervals.
+ * A row's state is "read", "loading", "offline" or "failed" (no figures yet); a read that fails
+ * after a good one keeps its figures, and `staleText` (« il y a 12 min ») says how old the oldest
+ * shown read is once it is older than two read intervals.
  */
 export function diskRows({ machines, disks, now }) {
   const layouts = new Map(machines.map((machine) => [machine.name ?? "", machine.layout]));
