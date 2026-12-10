@@ -268,8 +268,6 @@ export class CockpitPanel {
   header(rows, offline, recording, t) {
     const summary = headerSummary(rows, { offline, width: this.width ?? BREAKPOINTS.fullSummary });
     return h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(svg(ICONS.gauge).size(14).flex_none().text_color(t.muted))
-      .child(div().flex_none().text_size(13).font_semibold().child("Cockpit"))
       .child(h_flex().flex_1().min_w(0).gap(0).items_center().overflow_hidden().text_size(11)
         .child(div().flex_shrink_1().min_w(0).truncate().text_color(summary.urgent ? t.blocked : t.dim).when(summary.urgent, (el) => el.font_semibold()).child(summary.lead))
         .when(Boolean(summary.tail), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(` · ${summary.tail}`))))
