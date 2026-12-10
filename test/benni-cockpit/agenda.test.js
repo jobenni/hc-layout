@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parisDay, outlookTimeMs, parseAgenda, defaultMeeting, agendaPrompt, AGENDA_TOOLS } from "../../mods/benni-cockpit/agenda.js";
+import { parisDay, outlookTimeMs, parseAgenda, defaultMeeting, agendaPrompt, agendaAfterRestart, AGENDA_TOOLS } from "../../mods/benni-cockpit/agenda.js";
 import { meetingIdOf } from "../../mods/benni-cockpit/meeting-id.js";
 
 // Node's own time zone data is the oracle for the Paris calendar day.
@@ -106,4 +106,13 @@ test("the agenda prompt reads the day around Paris through the calendar tool, wr
   assert.doesNotMatch(prompt, /[\u2013\u2014]/);
   assert.ok(AGENDA_TOOLS.includes("mcp__claude_ai_Microsoft_365__outlook_calendar_search"));
   assert.ok(AGENDA_TOOLS.every((tool) => !/write|send|create|delete|update/i.test(tool)));
+});
+
+test("an agenda read cut by a restart is no longer « reading » at the worker's start, so the picker reads it again", () => {
+  const meetings = [{ meetingId: "ev-1" }];
+  assert.deepEqual(agendaAfterRestart({ day: "2026-12-10", meetings, state: "reading", error: "", at: 5 }),
+    { day: "2026-12-10", meetings, state: "failed", error: "Herdr a redémarré pendant la lecture", at: 5 });
+  const ready = { day: "2026-12-10", meetings, state: "ready", error: "", at: 5 };
+  assert.equal(agendaAfterRestart(ready), ready);
+  assert.equal(agendaAfterRestart(null), null);
 });

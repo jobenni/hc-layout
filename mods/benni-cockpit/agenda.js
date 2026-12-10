@@ -152,3 +152,12 @@ export function agendaPrompt(day) {
     "Sans événement, réponds []. Un champ que l'outil ne donne pas vaut null.",
   ].join("\n");
 }
+
+/**
+ * shared("benni.cockpit.agenda") at the worker's start: a read left « reading » by a restart has
+ * no one to finish it, so it becomes failed, which the picker reads again (and offers Réessayer).
+ */
+export function agendaAfterRestart(agenda) {
+  if (agenda?.state !== "reading") return agenda;
+  return { ...agenda, state: "failed", error: "Herdr a redémarré pendant la lecture" };
+}

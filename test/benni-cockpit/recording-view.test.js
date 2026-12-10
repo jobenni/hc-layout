@@ -145,12 +145,13 @@ test("the picker lists the day's meetings with their Paris time, length and part
 
 test("the picker's date line names today in French", () => {
   assert.equal(pickerDateLine("2026-12-10"), "Aujourd'hui · jeudi 10 décembre");
-  assert.equal(pickerDateLine("2027-03-01"), "Aujourd'hui · lundi 1 mars");
+  assert.equal(pickerDateLine("2027-03-01"), "Aujourd'hui · lundi 1er mars");
 });
 
 test("the fiche window's header gives the meeting's short date, Paris time, recorded length and participants", () => {
   assert.equal(ficheMeta(MEETING, 47 * MINUTE), "jeu. 10 déc. · 14:00 · 47 min · 4 participants");
   assert.equal(ficheMeta({ ...MEETING, participants: ["a"] }, null), "jeu. 10 déc. · 14:00 · 1 participant");
+  assert.equal(ficheMeta({ ...MEETING, start: "2027-03-01T09:00:00.000Z" }, null), "lun. 1er mars · 10:00 · 4 participants");
 });
 
 test("opening the picker reads the agenda again unless today's was read in the last 5 minutes or a read runs", () => {

@@ -6,7 +6,7 @@
 // transcript or a fiche: those stay in the chain's folder.
 
 import { hc, exec, readTextFile, writeTextFile, appHome, home, shared, setShared, notify, window } from "herdr";
-import { agendaPrompt, parseAgenda, parisDay, AGENDA_TOOLS } from "./agenda.js";
+import { agendaPrompt, parseAgenda, parisDay, agendaAfterRestart, AGENDA_TOOLS } from "./agenda.js";
 import { claudePrintCommand, printedResult } from "./claude-print.js";
 import {
   recordingConfigOf, audioDevicesOf, captureDevice, LIST_DEVICES_ARGS, captureRunArgs, transcribeRunArgs, runAddressOf,
@@ -141,6 +141,8 @@ export class Recorder {
   async startUp() {
     if (this.started) return;
     this.started = true;
+    const agenda = shared(AGENDA_KEY);
+    if (agendaAfterRestart(agenda) !== agenda) setShared(AGENDA_KEY, agendaAfterRestart(agenda));
     const live = new Set();
     for (const chain of this.chains) {
       if (!chain.terminal) continue;

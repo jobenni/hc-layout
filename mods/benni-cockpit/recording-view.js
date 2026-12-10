@@ -150,9 +150,10 @@ const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet"
 const SHORT_WEEKDAYS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
 const SHORT_MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 
+// French writes the first day of a month « 1er ».
 const dateParts = (ymd) => {
   const [year, month, day] = ymd.split("-").map(Number);
-  return { weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(), month: month - 1, day };
+  return { weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(), month: month - 1, day: day === 1 ? "1er" : String(day) };
 };
 
 /** « Aujourd'hui · jeudi 10 décembre » for Paris day `day` ("YYYY-MM-DD"). */

@@ -37,10 +37,12 @@ export class FicheWindow {
     this.saveTimer = null;
     this.saving = Promise.resolve();
     this.validated = false; // « Valider et envoyer » pressed: the chain's disappearance means sent
+    this.abandoned = false; // « Abandonner » confirmed: the worker deletes the draft, nothing is saved any more
     this.armedAbandon = false;
     this.consigne = "fiche.md";
     this.handle = cx.focus_handle();
     this.editor.on("change", (_e, cx) => {
+      if (this.validated || this.abandoned) return;
       this.text = this.editor.value();
       this.scheduleSave(cx);
       cx.notify();
@@ -93,7 +95,7 @@ export class FicheWindow {
   /** Writes the editor's text to draft.md when it differs, after any save under way. */
   saveNow() {
     this.saving = this.saving.then(async () => {
-      if (this.sample || !this.loaded || this.text === this.onDisk) return;
+      if (this.sample || !this.loaded || this.abandoned || this.text === this.onDisk) return;
       const text = this.text;
       this.saveState = "saving";
       try {
@@ -130,15 +132,17 @@ export class FicheWindow {
     if (this.validated && !this.chain()) this.closeWindow();
   }
 
+  // The editor gives way before the last save, so what is sent is what was on screen.
   validate(cx) {
-    if (this.sample || this.chain()?.state !== "ready" || !this.loaded) return;
+    if (this.sample || this.validated || this.chain()?.state !== "ready" || !this.loaded) return;
+    this.validated = true;
+    this.editor.blur();
+    this.handle.focus();
+    cx.notify();
     cx.spawn(async (cx) => {
       await this.flush();
-      if (this.saveState === "failed") { cx.notify(); return; }
-      this.validated = true;
-      this.editor.blur();
-      this.handle.focus();
-      sendRecordingRequest("record-validate", { chainId: this.chainId });
+      if (this.saveState === "failed") this.validated = false;
+      else sendRecordingRequest("record-validate", { chainId: this.chainId });
       cx.notify();
     });
   }
@@ -157,6 +161,7 @@ export class FicheWindow {
       return;
     }
     this.armedAbandon = false;
+    this.abandoned = true;
     this.saveTimer?.cancel();
     sendRecordingRequest("record-abandon", { chainId: this.chainId });
     this.closeWindow();
