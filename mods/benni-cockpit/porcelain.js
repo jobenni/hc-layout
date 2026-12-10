@@ -1,7 +1,28 @@
 // What `git status --porcelain` says is not committed in a worktree, for the Nettoyer card.
 // Plain text in, plain values out.
 
+import { utf8Bytes } from "./meeting-id.js";
+
 const ESCAPES = { n: "\n", t: "\t", '"': '"', "\\": "\\" };
+
+// Herdr's QuickJS has no TextDecoder: UTF-8 bytes back to text, a malformed sequence as U+FFFD.
+function decodeUtf8(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length;) {
+    const first = bytes[i];
+    const length = first < 0x80 ? 1 : first >= 0xf0 && first < 0xf8 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 0;
+    const tail = bytes.slice(i + 1, i + length);
+    if (length === 0 || tail.length !== length - 1 || tail.some((byte) => (byte & 0xc0) !== 0x80)) {
+      text += "\ufffd";
+      i += 1;
+      continue;
+    }
+    const code = length === 1 ? first : tail.reduce((value, byte) => (value << 6) | (byte & 0x3f), first & (0xff >> (length + 1)));
+    text += String.fromCodePoint(code);
+    i += length;
+  }
+  return text;
+}
 
 // Git quotes a path holding unusual characters, with C escapes and bytes in octal.
 function unquote(path) {
@@ -9,9 +30,11 @@ function unquote(path) {
   const bytes = [];
   const inner = path.slice(1, -1);
   for (let i = 0; i < inner.length; i++) {
-    const char = inner[i];
+    // A whole character, so one outside the BMP keeps both its halves.
+    const char = String.fromCodePoint(inner.codePointAt(i));
     if (char !== "\\") {
-      bytes.push(...new TextEncoder().encode(char));
+      bytes.push(...utf8Bytes(char));
+      i += char.length - 1;
       continue;
     }
     const octal = /^[0-7]{3}/.exec(inner.slice(i + 1));
@@ -19,11 +42,11 @@ function unquote(path) {
       bytes.push(parseInt(octal[0], 8));
       i += 3;
     } else {
-      bytes.push(...new TextEncoder().encode(ESCAPES[inner[i + 1]] ?? inner[i + 1] ?? ""));
+      bytes.push(...utf8Bytes(ESCAPES[inner[i + 1]] ?? inner[i + 1] ?? ""));
       i += 1;
     }
   }
-  return new TextDecoder().decode(new Uint8Array(bytes));
+  return decodeUtf8(bytes);
 }
 
 /**

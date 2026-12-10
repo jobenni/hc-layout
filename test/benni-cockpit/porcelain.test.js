@@ -35,3 +35,20 @@ test("with --ignored, what git ignores is set apart from what is not committed",
   assert.deepEqual(files, [{ code: "M", path: "src/a.ts" }, { code: "??", path: "notes.md" }]);
   assert.deepEqual(ignored, [".env", "node_modules/"]);
 });
+
+test("quoted paths decode without TextEncoder or TextDecoder, which Herdr's QuickJS lacks", () => {
+  const { TextEncoder: encoder, TextDecoder: decoder } = globalThis;
+  delete globalThis.TextEncoder;
+  delete globalThis.TextDecoder;
+  try {
+    assert.deepEqual(parsePorcelain('?? "a b.txt"\n?? "notes/été 🎉.md"\n M "caf\\303\\251 \\"x\\".md"\n?? "bad\\377.md"'), [
+      { code: "??", path: "a b.txt" },
+      { code: "??", path: "notes/été 🎉.md" },
+      { code: "M", path: 'café "x".md' },
+      { code: "??", path: "bad�.md" },
+    ]);
+  } finally {
+    globalThis.TextEncoder = encoder;
+    globalThis.TextDecoder = decoder;
+  }
+});
