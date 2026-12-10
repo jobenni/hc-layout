@@ -105,6 +105,8 @@ export class CockpitPanel {
       cx.notify();
     });
     this.linkSearch.on("submit", (_e, cx) => this.linkHighlighted(cx));
+    this.linkSearch.on("focus", (_e, cx) => { this.linkSearchFocused = true; cx.notify(); });
+    this.linkSearch.on("blur", (_e, cx) => { this.linkSearchFocused = false; cx.notify(); });
     this.linkData = null; // what the open « Lier » list shows, for its keys
     this.withoutAgent = {}; // task key -> since when that running task has had no agent
     this.startedAt = Date.now();
@@ -521,7 +523,7 @@ export class CockpitPanel {
         cx.notify();
       })
       .on_key_down((event, cx) => this.onLinkKey(event, cx))
-      .child(h_flex().h(30).flex_none().px(8).gap(6).items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+      .child(h_flex().h(30).flex_none().px(8).gap(6).items_center().rounded(6).border_1().border_color(this.linkSearchFocused ? t.accent + "80" : t.input).bg(t.background)
         .child(svg(ICONS.search).size(12).flex_none().text_color(t.dim))
         .child(Input.new(this.linkSearch).flex_1().h_full().text_size(12.5).text_color(t.foreground)))
       .child(v_flex().id(`agent-link-list-${row.address}`).max_h(LINK_ROWS_SHOWN * LINK_ROW_HEIGHT).overflow_y_scroll().gap(2).children(list));

@@ -78,6 +78,8 @@ export class LaunchDialog {
     this.field.on("submit", (event, cx) => { if (event?.secondary) this.launch(cx); });
     this.branchInput = InputState.new({});
     this.branchInput.on("change", (_e, cx) => { this.branchEdit = this.branchInput.value(); cx.notify(); });
+    this.branchInput.on("focus", (_e, cx) => { this.branchFocused = true; cx.notify(); });
+    this.branchInput.on("blur", (_e, cx) => { this.branchFocused = false; cx.notify(); });
     this.handle = cx.focus_handle();
     if (sample) return;
     this.field.focus();
@@ -338,7 +340,8 @@ export class LaunchDialog {
         .when(editable, (el) => el.child(this.link("launch-branch-edit", "Modifier", t, (cx) => this.editBranch(preview.branch, cx)))), t);
     }
     return v_flex().gap(4)
-      .child(this.infoRow("Branche", h_flex().flex_1().min_w(0).h(30).px(10).items_center().rounded(7).bg(t.surface).border_1().border_color(t.input)
+      .child(this.infoRow("Branche", h_flex().flex_1().min_w(0).h(30).px(10).items_center().rounded(7).bg(t.surface).border_1()
+        .border_color(this.branchFocused ? t.accent + "80" : t.input)
         .child(Input.new(this.branchInput).w_full().h_full().text_size(12).text_color(t.foreground)), t))
       .child(h_flex().pl(LABEL_WIDTH).gap(8).items_center()
         .child(div().text_size(11).text_color(t.dim).child("Nom libre : il ne suit plus le titre."))
