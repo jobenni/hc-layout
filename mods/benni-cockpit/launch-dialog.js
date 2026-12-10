@@ -14,8 +14,8 @@ import { REQUESTS_KEY, LAUNCHES_KEY, LAUNCH_SHOWN_KEY, worktreesDirectory, repoN
 import {
   projectChoices, machinesOf, initialChoice, launchPreview, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief, machineLabel,
 } from "./launch-form.js";
-import { ICONS, iconButton, textButton } from "./ui.js";
-import { LAUNCH_TARGET_KEY } from "./launch-open.js";
+import { ICONS, iconButton, textButton, scrollBody } from "./ui.js";
+import { LAUNCH_TARGET_KEY, LAUNCH_DIALOG } from "./launch-open.js";
 import { launchSample } from "./check-sample.js";
 
 
@@ -365,13 +365,14 @@ export class LaunchDialog {
         .child(textButton("launch-go", "Lancer", "primary", t, (cx) => this.launch(cx), { disabled: !form.canLaunch, shortcut })));
   }
 
+  // The form scrolls (P10) when it outgrows the dialog, so it never runs under the footer.
   formBody(form, t) {
-    return v_flex().flex_1().min_h(0).gap(12)
+    return scrollBody("launch-form", v_flex().child(v_flex().flex_none().gap(12)
       .child(v_flex().gap(6).child(this.label("Projet", t)).child(this.projectChips(form, t)).children(this.problemLines(form, "project", t))
         .children((this.projectsEntry()?.errors ?? []).map((error) => div().text_size(11).text_color(t.dim).whitespace_normal().child(error))))
       .children([this.machineChips(form, t)].filter(Boolean))
       .child(this.briefField(t))
-      .child(this.derivedRows(form, t));
+      .child(this.derivedRows(form, t))));
   }
 
   stepLine(line, t) {
@@ -388,13 +389,13 @@ export class LaunchDialog {
   // While it launches: what was asked, as plain text, then the worker's checklist.
   launchingBody(form, entry, t) {
     const checklist = launchChecklist(entry ?? { taskId: this.task?.id ?? null, state: "running", steps: [] });
-    return v_flex().flex_1().min_h(0).gap(14)
+    return scrollBody("launch-progress", v_flex().child(v_flex().flex_none().gap(14)
       .child(v_flex().gap(2)
         .child(this.infoRow("Projet", div().flex_1().min_w(0).truncate().text_color(t.foreground).child(form.project?.name ?? ""), t))
         .child(this.derivedRows(form, t)))
       .child(v_flex().gap(4)
         .child(div().text_size(13).font_semibold().child(checklist.heading))
-        .children(checklist.lines.map((line) => this.stepLine(line, t))));
+        .children(checklist.lines.map((line) => this.stepLine(line, t))))));
   }
 
   launchingFooter(entry, t) {
@@ -453,7 +454,7 @@ export class LaunchDialog {
     for (const entry of this.sample.entries) views.push(this.frame("cockpit-launch-check", [this.launchingBody(form, entry, t), this.launchingFooter(entry, t)].filter(Boolean), t));
     this.phase = "form";
     views.push(this.frame("cockpit-launch-none", [this.noProjectBody(t)], t));
-    return v_flex().children(views);
+    return v_flex().children(views.map((view) => div().h(LAUNCH_DIALOG.height).flex_none().child(view)));
   }
 
   render(cx) {
