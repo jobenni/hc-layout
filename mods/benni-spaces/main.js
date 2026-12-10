@@ -1022,7 +1022,8 @@ export default class Spaces extends View {
     if (pr.state === "MERGED" && was?.state !== "MERGED") {
       notify({ title: `PR #${pr.number} fusionnée`, body: `${pr.title}\n« Nettoyer » sur la carte de ${a.space_name} retire son worktree et sa branche.`, level: "success", action: focus });
     } else if (pr.state === "OPEN" && checksOutcome(pr) === "failure" && checksOutcome(was) !== "failure") {
-      notify({ title: `CI en échec sur #${pr.number}`, body: `${pr.title}\n« Corriger la CI » sur la carte l'envoie à l'agent.`, level: "error", action: focus });
+      const button = problemsOf(pr).length ? "Confier à l'agent" : "Corriger la CI";
+      notify({ title: `CI en échec sur #${pr.number}`, body: `${pr.title}\n« ${button} » sur la carte l'envoie à l'agent.`, level: "error", action: focus });
     }
   }
 
@@ -1224,7 +1225,7 @@ export default class Spaces extends View {
     const pr = place.prKey ? this.pullRequests[place.prKey]?.pr ?? null : null;
     const lifecycle = place.key ? this.lifecycle[stepKey(place)] : null;
     const nextStep = this.nextStepButton(a, place, pr, ticket, t, detailIndent);
-    const problems = problemLine(pr, problemsOf(pr));
+    const problemsShown = problemLine(pr, problemsOf(pr));
     const urgent = a.status === "blocked";
     return v_flex()
       .id(`card-${a.address}`)
@@ -1256,8 +1257,8 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); openUrl(ticket.url, cx); })))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(ticket?.title ?? ""))))
       .when(Boolean(pr), (el) => el.child(this.pullRequestLine(a, pr, t, detailIndent)))
-      .when(Boolean(problems), (el) => el.child(this.problemLine(a, pr, problems, t, detailIndent)))
-      .when(Boolean(problems) && a.status === "working" && unhandedProblems(place.prKey, pr, lifecycle?.handed ?? {}).length > 0,
+      .when(Boolean(problemsShown), (el) => el.child(this.problemLine(a, pr, problemsShown, t, detailIndent)))
+      .when(Boolean(problemsShown) && a.status === "working" && unhandedProblems(place.prKey, pr, lifecycle?.handed ?? {}).length > 0,
         (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.dim).child("À confier quand l'agent aura fini.")))
       .when(Boolean(nextStep), (el) => el.child(nextStep))
       .when(Boolean(lifecycle?.error), (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.ansi1).child(lifecycle.error)))
