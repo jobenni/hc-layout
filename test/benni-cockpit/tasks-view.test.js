@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   taskRows, taskGroups, DEFAULT_FOLDED, addedStatus, addHint, addPlaceholder, rightSlot, secondLine, menuActions, datesText,
-  unreadableNotice, statusWord, openTaskCount, topOfGroup, writeFailureText,
+  unreadableNotice, statusWord, openTaskCount, topOfGroup, writeFailureText, closesThroughClean,
 } from "../../mods/benni-cockpit/tasks-view.js";
 
 const task = (id, status, fields = {}) => ({ id, title: `T${id}`, status, order: id, updatedAt: `2026-12-${String(id % 28 + 1).padStart(2, "0")}T00:00:00.000Z`, ...fields });
@@ -110,4 +110,20 @@ test("a write that keeps meeting a changed file says to try again; other failure
   assert.equal(writeFailureText("benni/tasks.json change sans cesse : écriture abandonnée", "Tâche non créée"), "tasks.json change sans cesse : réessaie.");
   assert.equal(writeFailureText("wsl n'est pas connectée", "Tâche non créée"), "Tâche non créée : wsl n'est pas connectée");
   assert.equal(writeFailureText("Impossible de lier une tâche faite."), "Impossible de lier une tâche faite.");
+});
+
+test("« Marquer fait » goes through Nettoyer when the task has a worktree, and says so with « … »", () => {
+  const worktree = task(1, "running", { folder: "/w/eve/test" });
+  assert.equal(closesThroughClean(worktree), true);
+  assert.equal(menuActions(worktree).find((a) => a.action === "close").label, "Marquer fait…");
+  const inPlace = task(1, "paused", { folder: "/w/eve", worktree: false });
+  assert.equal(closesThroughClean(inPlace), false);
+  assert.equal(menuActions(inPlace).find((a) => a.action === "close").label, "Marquer fait");
+  assert.equal(closesThroughClean(task(1, "todo")), false);
+  assert.equal(closesThroughClean(task(1, "closed", { folder: "/w/eve/test" })), false);
+});
+
+test("a done task whose worktree is still on disk says so at rest", () => {
+  assert.deepEqual(rightSlot(task(1, "closed"), null, { leftover: true }), { kind: "text", text: "worktree restant" });
+  assert.equal(rightSlot(task(1, "closed"), null, { leftover: false }), null);
 });

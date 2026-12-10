@@ -155,3 +155,10 @@ test("Tout reprendre toasts only when a reprise failed, counting those that work
 test("a cleaned task toasts that its worktree is gone and its branch kept", () => {
   assert.deepEqual(cleanedNotice(11), { title: "Tâche 11 nettoyée", body: "Worktree supprimé · branche gardée", level: "success" });
 });
+
+test("Nettoyer's toast says whether the branch went too, or why it stayed", () => {
+  assert.deepEqual(cleanedNotice(11, { branch: "test", deletedBranch: "test" }), { title: "Tâche 11 nettoyée", body: "Worktree et branche test supprimés", level: "success" });
+  assert.deepEqual(cleanedNotice(11, { branch: "test", branchError: "error: branch 'test' is checked out" }),
+    { title: "Tâche 11 nettoyée", body: "Worktree supprimé · la branche test reste : error: branch 'test' is checked out", level: "warning" });
+  assert.equal(stepText("branch", "running", { branch: "test" }), "Suppression de la branche test…");
+});

@@ -8,6 +8,8 @@ import { taskKey } from "./task-links.js";
 
 export const PAUSE_WHILE_WORKING = "L'agent travaille : la pause coupe son tour en cours. Le worktree et les fichiers restent.";
 export const RELAUNCH_TOOLTIP = "Session inconnue : une nouvelle conversation démarre sur la branche";
+export const LEFTOVER_TOOLTIP = "Son worktree est encore sur le disque";
+export const LOCAL_BRANCH_TOOLTIP = "La branche locale ; celle du remote reste";
 
 function resumeButtons(task) {
   const known = Boolean(task.sessionId);
@@ -19,10 +21,12 @@ function resumeButtons(task) {
 
 /**
  * A task row's status buttons on hover: [{ action, label, tint, tooltip, confirm? }]. `live`: an
- * agent works on it; `agentWorking`: that agent is working now (Pause then asks a confirmation).
+ * agent works on it; `agentWorking`: that agent is working now (Pause then asks a confirmation);
+ * `leftover`: a done task whose worktree is still on disk.
  */
-export function statusButtons(task, { live, agentWorking = false }) {
+export function statusButtons(task, { live, agentWorking = false, leftover = false }) {
   if (task.status === "idea" || task.status === "todo") return [{ action: "launch", label: "Lancer", tint: "accent", tooltip: null }];
+  if (task.status === "closed") return leftover ? [{ action: "clean", label: "Nettoyer", tint: "ansi5", tooltip: LEFTOVER_TOOLTIP }] : [];
   if (task.status === "running" && live) {
     return [{ action: "pause", label: "Pause", tint: "muted", tooltip: agentWorking ? PAUSE_WHILE_WORKING : null, confirm: agentWorking }];
   }
@@ -88,8 +92,22 @@ function ignoredLine(result) {
   return { ignored: `Ignorés par git, supprimés aussi : ${ignored.slice(0, CARD_IGNORED_SHOWN).join(", ")}${more ? ` ${more}` : ""}` };
 }
 
+function lostCommitsText(count, branch) {
+  if (count === 0) return null;
+  const commits = count === 1 ? "1 commit n'est" : `${count} commits ne sont`;
+  return `${commits} que sur ${branch} : supprimer la branche ${count === 1 ? "le" : "les"} perdrait.`;
+}
+
+// « Nettoyer et supprimer la branche », when the check found a branch it may delete.
+function branchOption(result) {
+  if (!result.deletableBranch) return {};
+  const lost = result.branchOnlyCommits ?? 0;
+  return { deleteBranch: { branch: result.branch, risky: lost > 0, warning: lostCommitsText(lost, result.branch) } };
+}
+
 function resultCard(result) {
   if (result.outcome === "in-place") return { phase: "in-place" };
+  if (result.outcome === "gone") return { phase: "gone", worktree: result.worktree };
   if (result.outcome === "dirty") {
     const count = result.fileCount ?? result.files.length;
     const shown = result.files.slice(0, CARD_FILES_SHOWN);
@@ -107,6 +125,7 @@ function resultCard(result) {
     worktree: result.worktree,
     keeps: result.branch ? `La branche ${result.branch} et ses commits restent.` : "La branche et ses commits restent.",
     ...ignoredLine(result),
+    ...branchOption(result),
   };
 }
 
@@ -114,8 +133,9 @@ const failedCard = (entry) => ({ phase: "error", error: `Nettoyage impossible : 
 
 /**
  * What the Nettoyer card under a task shows, from its clean-check and clean progress entries (null
- * until the worker publishes them): { phase: "checking" | "clean" | "dirty" | "in-place" | "running"
- * | "error" | "done", ...its texts }.
+ * until the worker publishes them): { phase: "checking" | "clean" | "dirty" | "in-place" | "gone"
+ * | "running" | "error" | "done", ...its texts }. A clean card may carry `deleteBranch`: { branch,
+ * risky, warning }, the branch « Nettoyer et supprimer la branche » deletes and the commits it loses.
  */
 export function cleanCard({ check, clean }) {
   if (clean) {

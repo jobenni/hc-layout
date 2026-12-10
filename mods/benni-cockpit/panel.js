@@ -24,6 +24,7 @@ import { RecordingStrips } from "./recording-strips.js";
 import { openRecordPicker } from "./recording-open.js";
 import { recordingSample } from "./recording-sample.js";
 import { LAUNCHES_KEY, REQUESTS_KEY, machineIsReady } from "./launcher.js";
+import { LEFTOVERS_KEY } from "./leftover-worktrees.js";
 import { tasksToResume, sessionTerminal } from "./task-operations.js";
 import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
 import { openLaunchDialog } from "./launch-open.js";
@@ -162,6 +163,7 @@ export class CockpitPanel {
       terminals: liveTerminals,
       launches: shared(LAUNCHES_KEY) ?? {},
       requests: shared(REQUESTS_KEY) ?? {},
+      leftovers: shared(LEFTOVERS_KEY) ?? {},
       machines: machines(),
       disks: shared(DISKS_KEY) ?? {},
       recording: this.recordingData(now),
@@ -732,7 +734,7 @@ export class CockpitPanel {
     const tasksView = {
       now, width: this.width ?? Infinity, cache: data.tasks, rows: taskRows(data.tasks), liveOf, offline: data.offline,
       targetMachine: data.targetMachine, targetAway: data.targetAway, focusPane, forceSkeleton: false,
-      operations, launches: data.launches, resumable: this.resumableCount(data, liveOf, operations, now),
+      operations, launches: data.launches, leftovers: data.leftovers, resumable: this.resumableCount(data, liveOf, operations, now),
       resumeAll: Object.values(data.launches).find((entry) => entry?.kind === "resume-all" && entry.state === "running") ?? null,
     };
     return v_flex().id("cockpit").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background)

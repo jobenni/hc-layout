@@ -156,3 +156,24 @@ test("Tout reprendre shows its count, then the reprise under way", () => {
   assert.equal(resumeAllLabel(3, { ...running, steps: [{ key: "resume-all", state: "pending", text: "", error: "" }] }), "Reprise…");
   assert.equal(resumeAllLabel(3, { ...running, state: "done" }), "Tout reprendre (3)");
 });
+
+test("a done task offers Nettoyer only while its worktree is still on disk", () => {
+  assert.deepEqual(statusButtons(task("closed"), { live: false, leftover: false }), []);
+  const [clean] = statusButtons(task("closed"), { live: false, leftover: true });
+  assert.deepEqual([clean.action, clean.label, clean.tint, clean.tooltip], ["clean", "Nettoyer", "ansi5", "Son worktree est encore sur le disque"]);
+});
+
+test("a vanished worktree makes the card say there is nothing to remove", () => {
+  const check = entry("c", "clean-check", "", 11, "done", { result: { outcome: "gone", worktree: "/w/x", branch: "b", files: [], fileCount: 0 } });
+  assert.deepEqual(cleanCard({ check, clean: null }), { phase: "gone", worktree: "/w/x" });
+});
+
+test("a clean card offers to delete the branch, warning when commits would be lost", () => {
+  const result = { outcome: "remove", worktree: "/w/eve/test", branch: "test", files: [], fileCount: 0 };
+  const card = (fields) => cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result: { ...result, ...fields } }), clean: null });
+  assert.equal(card({ deletableBranch: false, branchOnlyCommits: 0 }).deleteBranch, undefined);
+  assert.deepEqual(card({ deletableBranch: true, branchOnlyCommits: 0 }).deleteBranch, { branch: "test", risky: false, warning: null });
+  assert.deepEqual(card({ deletableBranch: true, branchOnlyCommits: 1 }).deleteBranch,
+    { branch: "test", risky: true, warning: "1 commit n'est que sur test : supprimer la branche le perdrait." });
+  assert.equal(card({ deletableBranch: true, branchOnlyCommits: 3 }).deleteBranch.warning, "3 commits ne sont que sur test : supprimer la branche les perdrait.");
+});

@@ -1,6 +1,7 @@
 // The git a launch, a resume and Nettoyer need, on the task's machine. runGit, defaultBaseRef,
 // branchExists and addWorktree come from gh-issues git.js (Herdr refuses imports between mods), with
-// a longer timeout for `worktree add`. Nothing here ever deletes a branch.
+// a longer timeout for `worktree add`. Only deleteBranch deletes a branch, for « Nettoyer et supprimer
+// la branche ».
 
 import { exec } from "herdr";
 import { REV_PARSE_CHECKOUT, checkoutOf } from "./task-operations.js";
@@ -78,6 +79,26 @@ export function porcelainWithIgnored(folder, on) {
 /** How many commits of the checkout's HEAD no branch, tag or remote branch holds (0 on a branch). */
 export async function strayCommits(folder, on) {
   return Number((await runGit(["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"], folder, on)).trim()) || 0;
+}
+
+/**
+ * How many commits of local `branch` no other branch, remote branch or tag holds: what deleting it
+ * loses. A pushed branch counts 0, its remote copy holding them.
+ */
+export async function branchOnlyCommits(repoPath, branch, on) {
+  const args = ["rev-list", "--count", `refs/heads/${branch}`, "--not", `--exclude=${branch}`, "--branches", "--remotes", "--tags"];
+  return Number((await runGit(args, repoPath, on)).trim()) || 0;
+}
+
+/** The remote's default branch ("main"), "" when origin/HEAD is unknown. */
+export async function defaultBranch(repoPath, on) {
+  try { return (await runGit(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repoPath, on)).trim().replace(/^origin\//, ""); }
+  catch { return ""; }
+}
+
+/** Deletes local `branch`, merged or not (Nettoyer showed the commits it loses first). */
+export async function deleteBranch(repoPath, branch, on) {
+  await runGit(["branch", "-D", branch], repoPath, on);
 }
 
 /** Removes the worktree folder and git's record of it; `force` only for « Supprimer quand même ». The branch stays. */

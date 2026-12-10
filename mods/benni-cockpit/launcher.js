@@ -19,7 +19,9 @@ import {
 import { parsePorcelain, splitIgnored } from "./porcelain.js";
 import {
   resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelainWithIgnored, strayCommits, removeWorktree, folderExists,
+  branchExists, branchOnlyCommits, defaultBranch, deleteBranch,
 } from "./git-ops.js";
+import { LEFTOVERS_KEY } from "./leftover-worktrees.js";
 
 export const REQUESTS_KEY = "benni.cockpit.requests";
 export const LAUNCHES_KEY = "benni.cockpit.launches";
@@ -457,17 +459,23 @@ export class Launcher {
   }
 
   /**
-   * request: { id, machine, taskId, force? }. Checks the task's checkout; checkOnly stops there with
-   * result { outcome: "remove" | "dirty" | "in-place", worktree, branch, files, fileCount }. Else,
-   * when it may: closes the agent, removes the worktree (the branch stays) and closes the task.
+   * request: { id, machine, taskId, force?, deleteBranch? }. Checks the task's checkout; checkOnly
+   * stops there with result { outcome: "remove" | "dirty" | "in-place" | "gone", worktree, branch,
+   * files, fileCount, deletableBranch, branchOnlyCommits }. Else, when it may: closes the agent,
+   * removes the worktree, deletes the branch when asked, and closes the task (a done task stays so).
    */
   clean(request, { checkOnly }) {
-    const steps = checkOnly ? ["check"] : ["check", "close", "remove"];
+    const steps = checkOnly ? ["check"] : ["check", "close", "remove", ...(request.deleteBranch ? ["branch"] : [])];
     return this.onTask(request, checkOnly ? "clean-check" : "clean", steps, async (entry, task, machineKey) => {
       const machine = machineOfKey(machineKey);
-      refuseUnless(task, "close");
+      const alreadyClosed = task.status === "closed";
+      if (!alreadyClosed) refuseUnless(task, "close");
       entry = this.step(entry, "check", "running", {});
-      if (!task.folder || !(await folderExists(task.folder, machine))) throw new Error(`le dossier ${task.folder || "de la tâche"} n'existe plus.`);
+      if (!task.folder || !(await folderExists(task.folder, machine))) {
+        this.done(this.step(entry, "check", "done", {}), { outcome: "gone", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
+        if (alreadyClosed) this.forgetLeftover(machineKey, task);
+        return true;
+      }
       const project = await this.projectOf(machineOfKey(request.projectsMachine ?? ""), task, { strict: false });
       const found = await checkout(task.folder, machine).catch(() => null);
       // Not a git checkout, or a task worked in place (older tasks: their project's setting): nothing to remove.
@@ -478,10 +486,12 @@ export class Launcher {
       const { files, ignored } = splitIgnored(parsePorcelain(await porcelainWithIgnored(found.root, machine)));
       const stray = found.linked ? await strayCommits(found.root, machine) : 0;
       const { outcome, force } = cleanOutcome({ linked: found.linked, files, strayCommits: stray, force: !checkOnly && Boolean(request.force) });
+      const branch = task.branch || await currentBranch(found.root, machine);
       const result = {
-        outcome, worktree: found.root, branch: task.branch || await currentBranch(found.root, machine),
+        outcome, worktree: found.root, branch,
         files: files.slice(0, PUBLISHED_FILES_MAX), fileCount: files.length, strayCommits: stray,
         ignored: ignored.slice(0, PUBLISHED_FILES_MAX), ignoredCount: ignored.length,
+        ...(outcome === "remove" ? await this.branchDeletion(found.main, branch, machine) : {}),
       };
       entry = this.step(entry, "check", "done", {});
       if (checkOnly || outcome !== "remove") {
@@ -494,10 +504,46 @@ export class Launcher {
       entry = this.step(entry, "remove", "running", {});
       await removeWorktree(found.main, found.root, { force }, machine);
       entry = this.step(entry, "remove", "done", {});
-      await this.writeTask(machineKey, task.id, (current) => transition(current, "close", nowIso()));
+      let branchOutcome = {};
+      if (request.deleteBranch && result.deletableBranch) ({ entry, branchOutcome } = await this.deleteTaskBranch(entry, found.main, branch, machine));
+      if (alreadyClosed) this.forgetLeftover(machineKey, task);
+      else await this.writeTask(machineKey, task.id, (current) => transition(current, "close", nowIso()));
       this.done(entry, { ...result, outcome: "removed" });
-      notify(cleanedNotice(task.id));
+      notify(cleanedNotice(task.id, { branch, ...branchOutcome }));
       return true;
     });
+  }
+
+  /**
+   * { deletableBranch, branchOnlyCommits }: whether « Nettoyer et supprimer la branche » may delete
+   * `branch` (a local branch that is not the remote's default one) and the commits that would lose.
+   */
+  async branchDeletion(mainPath, branch, machine) {
+    if (!branch || !(await branchExists(mainPath, branch, machine)) || branch === await defaultBranch(mainPath, machine)) {
+      return { deletableBranch: false, branchOnlyCommits: 0 };
+    }
+    return { deletableBranch: true, branchOnlyCommits: await branchOnlyCommits(mainPath, branch, machine) };
+  }
+
+  /**
+   * Deletes the task's branch once its worktree is gone, never throwing: { entry, branchOutcome }
+   * with { deletedBranch } or { branchError }, the task being closed either way.
+   */
+  async deleteTaskBranch(entry, mainPath, branch, machine) {
+    entry = this.step(entry, "branch", "running", { branch });
+    try {
+      await deleteBranch(mainPath, branch, machine);
+      return { entry: this.step(entry, "branch", "done", { branch }), branchOutcome: { deletedBranch: branch } };
+    } catch (error) {
+      return { entry: this.step(entry, "branch", "failed", { branch }, messageOf(error)), branchOutcome: { branchError: messageOf(error) } };
+    }
+  }
+
+  /** A done task's worktree is gone: its row stops offering Nettoyer before the next look. */
+  forgetLeftover(machineKey, task) {
+    const leftovers = { ...(shared(LEFTOVERS_KEY) ?? {}) };
+    if (!leftovers[taskKey(machineKey, task.id)]) return;
+    delete leftovers[taskKey(machineKey, task.id)];
+    setShared(LEFTOVERS_KEY, leftovers);
   }
 }

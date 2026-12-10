@@ -8,14 +8,14 @@ import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { appHome, checking, shared, setShared, run } from "herdr";
 import { machineOfKey } from "./machine-files.js";
 import { readTitle } from "./contract.js";
-import { createTask, moveInGroup, transition } from "./tasks.js";
+import { createTask, moveInGroup, transition, canApply } from "./tasks.js";
 import { changeTasks, changeTask, tasksCache } from "./tasks-store.js";
 import {
   taskGroups, DEFAULT_FOLDED, addedStatus, addHint, addPlaceholder, rightSlot, secondLine, menuActions, datesText,
-  unreadableNotice, openTaskCount, topOfGroup, writeFailureText,
+  unreadableNotice, openTaskCount, topOfGroup, writeFailureText, closesThroughClean,
 } from "./tasks-view.js";
 import { markOf, BREAKPOINTS } from "./agent-rows.js";
-import { statusButtons, cleanCard, codeTint, orphansText, resumeAllLabel } from "./task-actions.js";
+import { statusButtons, cleanCard, codeTint, orphansText, resumeAllLabel, LOCAL_BRANCH_TOOLTIP } from "./task-actions.js";
 import { addRequest } from "./task-operations.js";
 import { randomUuid } from "./launch-plan.js";
 import { REQUESTS_KEY } from "./launcher.js";
@@ -185,10 +185,12 @@ export class TasksSection {
     cx.notify();
   }
 
-  clean(row, force, cx) {
+  // { force }: « Supprimer quand même »; { deleteBranch }: « Nettoyer et supprimer la branche ».
+  clean(row, { force = false, deleteBranch = false }, cx) {
     const card = this.cards.get(row.key);
     if (!card) return;
-    this.cards.set(row.key, { ...card, cleanId: this.onTask(row, "clean", force ? { force: true } : {}) });
+    const fields = { ...(force ? { force: true } : {}), ...(deleteBranch ? { deleteBranch: true } : {}) };
+    this.cards.set(row.key, { ...card, cleanId: this.onTask(row, "clean", fields) });
     cx.notify();
   }
 
@@ -209,6 +211,12 @@ export class TasksSection {
     cx.notify();
     if (action === "copyWorktree") return cx.write_to_clipboard(row.task.folder);
     if (action === "copyTasksPath") return cx.write_to_clipboard(tasksPathOn(machineOfKey(row.machine)));
+    if (action === "close" && closesThroughClean(row.task)) return this.checkClean(row, cx);
+    this.changeStatus(row, action, cx);
+  }
+
+  // A move between groups, written to the task's tasks.json (no worktree checked: see applyMenu).
+  changeStatus(row, action, cx) {
     const status = STATUS_OF_ACTION[action];
     this.run(row.key, () => {
       const now = nowIso();
@@ -303,7 +311,8 @@ export class TasksSection {
   statusControls(row, live, operation, t) {
     const tints = TINTS(t);
     if (operation?.busy) return [stepButton(`task-busy-${row.key}`, operation.busy, t.muted, () => {}, { busy: operation.busy })];
-    return statusButtons(row.task, { live: Boolean(live), agentWorking: live?.agent?.status === "working" }).map((button) => {
+    const leftover = Boolean(this.view?.leftovers?.[row.key]);
+    return statusButtons(row.task, { live: Boolean(live), agentWorking: live?.agent?.status === "working", leftover }).map((button) => {
       const armed = button.action === "pause" && this.armedPause === row.key;
       return stepButton(`task-${button.action}-${row.key}`, armed ? "Confirmer la pause" : button.label, armed ? t.ansi1 : tints[button.tint],
         (cx) => this.pressStatus(row, button, cx), { tooltip: button.tooltip });
@@ -323,7 +332,7 @@ export class TasksSection {
   }
 
   restingEnd(row, live, view, t) {
-    const slot = rightSlot(row.task, live ? markOf(live.agent, live.entry) : null);
+    const slot = rightSlot(row.task, live ? markOf(live.agent, live.entry) : null, { leftover: Boolean(view.leftovers?.[row.key]) });
     if (!slot) return null;
     if (slot.kind === "mark") return statusColumn(statusMark(slot.mark, t));
     if (slot.kind === "project" && view.width < BREAKPOINTS.elapsed) return null;
@@ -414,7 +423,7 @@ export class TasksSection {
       return null;
     }
     const inner = (id) => v_flex().id(id).rounded(8).bg(t.surface).border_1().border_color(t.border).p(10).gap(8);
-    const buttons = (...children) => h_flex().justify_end().gap(6).items_center().children(children);
+    const buttons = (...children) => h_flex().flex_wrap().justify_end().gap(6).items_center().children(children.filter(Boolean));
     const cancel = stepButton(`task-clean-cancel-${row.key}`, "Annuler", t.muted, (cx) => this.closeCard(row, cx));
     const id = `task-clean-${row.key}`;
     let content;
@@ -428,8 +437,10 @@ export class TasksSection {
           .child(div().text_size(12).font_medium().text_color(t.foreground).child("Supprimer le worktree ?"))
           .child(div().text_size(11).text_color(t.dim).overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(card.worktree))
           .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(card.keeps))
-          .when(Boolean(card.ignored), (el) => el.child(div().text_size(11).text_color(t.dim).whitespace_normal().child(card.ignored))))
-        .child(buttons(cancel, stepButton(`task-clean-go-${row.key}`, "Nettoyer", t.ansi5, (cx) => this.clean(row, false, cx))));
+          .when(Boolean(card.ignored), (el) => el.child(div().text_size(11).text_color(t.dim).whitespace_normal().child(card.ignored)))
+          .when(Boolean(card.deleteBranch?.warning), (el) => el.child(div().text_size(11.5).text_color(t.ansi1).whitespace_normal().child(card.deleteBranch.warning))))
+        .child(buttons(cancel, this.deleteBranchButton(row, card.deleteBranch, t),
+          stepButton(`task-clean-go-${row.key}`, "Nettoyer", t.ansi5, (cx) => this.clean(row, {}, cx))));
     } else if (card.phase === "dirty") {
       content = confirmCard(id, t)
         .child(div().text_size(12).font_medium().text_color(t.ansi1).child(card.title))
@@ -442,11 +453,12 @@ export class TasksSection {
         .child(div().id(`task-clean-open-${row.key}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.underline())
           .on_click((_e, cx) => { cx.stop_propagation(); this.openWorktree(row, card.worktree, cx); })
           .child("Ouvrir le worktree pour commiter"))
-        .child(buttons(cancel, textButton(`task-clean-force-${row.key}`, "Supprimer quand même", "danger", t, (cx) => this.clean(row, true, cx))));
-    } else if (card.phase === "in-place") {
+        .child(buttons(cancel, textButton(`task-clean-force-${row.key}`, "Supprimer quand même", "danger", t, (cx) => this.clean(row, { force: true }, cx))));
+    } else if (card.phase === "in-place" || card.phase === "gone") {
+      const why = card.phase === "gone" ? "Rien à supprimer : le worktree n'existe plus." : "Rien à supprimer : ce projet travaille sur place.";
       content = inner(id)
-        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child("Rien à supprimer : ce projet travaille sur place."))
-        .child(buttons(cancel, stepButton(`task-clean-close-${row.key}`, "Marquer fait", t.muted, (cx) => { this.closeCard(row, cx); this.applyMenu(row, "close", cx); })));
+        .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(why))
+        .child(buttons(cancel, this.markDoneButton(row, t)));
     } else {
       content = inner(id)
         .child(div().text_size(11.5).text_color(t.ansi1).whitespace_normal().child(card.error))
@@ -454,6 +466,19 @@ export class TasksSection {
     }
     // The card takes its clicks: they never reach the row (which would open the brief or focus the agent).
     return div().id(`task-clean-frame-${row.key}`).pl(TASK_INDENT).pb(8).on_click((_e, cx) => cx.stop_propagation()).child(content);
+  }
+
+  // The Nettoyer card's « Marquer fait », for a task that is not done yet (null for a done one).
+  markDoneButton(row, t) {
+    if (!canApply(row.task, "close")) return null;
+    return stepButton(`task-clean-close-${row.key}`, "Marquer fait", t.muted, (cx) => { this.closeCard(row, cx); this.changeStatus(row, "close", cx); });
+  }
+
+  // « Nettoyer et supprimer la branche », red when the branch holds commits found nowhere else (null: no branch to delete).
+  deleteBranchButton(row, option, t) {
+    if (!option) return null;
+    return stepButton(`task-clean-branch-${row.key}`, "Nettoyer et supprimer la branche", option.risky ? t.ansi1 : t.ansi5,
+      (cx) => this.clean(row, { deleteBranch: true }, cx), { tooltip: LOCAL_BRANCH_TOOLTIP });
   }
 
   restartNoticeView(view, t) {

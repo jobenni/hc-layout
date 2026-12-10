@@ -42,7 +42,9 @@ export function checkSample(now) {
     terminals: [], launches: sampleLaunches(now), requests: {},
     // Rows drawn as hovered, so every status button is built: Pause (calm and armed), Relancer,
     // Reprendre, Nettoyer; and the rows that carry a Nettoyer card.
-    hoveredTasks: ["|12", "|15", "|9", "|11"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
+    // Done tasks 40 and 41 kept their worktree: 40 hovered (Nettoyer), 41 at rest (« worktree restant »).
+    hoveredTasks: ["|12", "|15", "|9", "|11", "|40"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
+    leftovers: { "|40": true, "|41": true },
     ...sampleDisks(now),
   };
 }
@@ -60,7 +62,8 @@ function sampleDisks(now) {
   };
 }
 
-// One Nettoyer card in each phase, on the paused tasks 30 to 35.
+// One Nettoyer card in each phase, on the paused tasks 30 to 37: 31 offers to delete a branch that
+// holds commits found nowhere else, 36 one that is pushed.
 function sampleCards() {
   const files = [{ code: "M", path: "src/parser.ts" }, { code: "A", path: "src/lexer.ts" }, { code: "??", path: "notes/bench.md" }, { code: "D", path: "old/format.ts" }];
   return {
@@ -68,6 +71,7 @@ function sampleCards() {
     "|31": {
       phase: "clean", worktree: "/Users/x/.herdr/worktrees/hc-layout/feat-bench-parseur", keeps: "La branche feat/bench-parseur et ses commits restent.",
       ignored: "Ignorés par git, supprimés aussi : .env, node_modules/",
+      deleteBranch: { branch: "feat/bench-parseur", risky: true, warning: "2 commits ne sont que sur feat/bench-parseur : supprimer la branche les perdrait." },
     },
     "|32": {
       phase: "dirty", title: "9 fichiers non commités · 1 commit hors branche", files, more: "+ 5 autres", worktree: "/w/hc-layout/feat-x",
@@ -75,7 +79,12 @@ function sampleCards() {
     },
     "|33": { phase: "in-place" },
     "|34": { phase: "running", text: "Suppression du worktree…" },
-    "|35": { phase: "error", error: "Nettoyage impossible : le dossier /w/x n'existe plus." },
+    "|35": { phase: "error", error: "Nettoyage impossible : git worktree remove a échoué." },
+    "|36": {
+      phase: "clean", worktree: "/Users/x/.herdr/worktrees/eve/test", keeps: "La branche test et ses commits restent.",
+      deleteBranch: { branch: "test", risky: false, warning: null },
+    },
+    "|37": { phase: "gone", worktree: "/w/hc-layout/feat-x" },
   };
 }
 
@@ -112,7 +121,7 @@ function sampleTasks(now) {
         task(11, "paused", { title: "Bench du parseur", project: "hc-layout", branch: "feat/bench-parseur" }),
         task(21, "idea", { title: "Badge Dock pour les questions", addedBy: "s-t4", createdAt: iso(now - 3600000) }),
         task(15, "running", { title: "Migration tasks.json v2", project: "hc-layout", branch: "feat/tasks-v2", sessionId: "s-t7", terminal: "t7" }),
-        ...[30, 31, 32, 33, 34, 35].map((id) => task(id, "paused", { title: `Tâche à nettoyer ${id}`, project: "hc-layout", branch: `feat/nettoyage-${id}`, sessionId: `s-${id}` })),
+        ...[30, 31, 32, 33, 34, 35, 36, 37].map((id) => task(id, "paused", { title: `Tâche à nettoyer ${id}`, project: "hc-layout", branch: `feat/nettoyage-${id}`, sessionId: `s-${id}` })),
         ...closed,
       ],
     },

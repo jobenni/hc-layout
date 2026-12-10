@@ -107,8 +107,8 @@ export function resumeMode(task, folderExists) {
 /**
  * What Nettoyer does with a task's checkout: "in-place" (the main checkout: nothing to remove),
  * "dirty" (uncommitted files, or `strayCommits` on no branch that the removal would lose, and no
- * « Supprimer quand même »), or "remove", with git's --force only when forced. The branch is never
- * deleted, whatever the outcome.
+ * « Supprimer quand même »), or "remove", with git's --force only when forced. The branch stays
+ * unless the request asked « Nettoyer et supprimer la branche ».
  */
 export function cleanOutcome({ linked, files, strayCommits = 0, force }) {
   if (!linked) return { outcome: "in-place" };
@@ -163,6 +163,7 @@ const STEP_TEXTS = {
   check: { running: () => "Vérification du worktree…" },
   close: { running: () => "Fermeture du space…" },
   remove: { running: () => "Suppression du worktree…" },
+  branch: { running: ({ branch }) => `Suppression de la branche ${branch}…` },
   "resume-all": { running: ({ done, total }) => `Reprise ${done + 1}/${total}…` },
 };
 
@@ -195,5 +196,13 @@ export function resumeAllNotice(total, failures) {
   };
 }
 
-/** The toast of a task Nettoyer removed the worktree of. */
-export const cleanedNotice = (taskId) => ({ title: `Tâche ${taskId} nettoyée`, body: "Worktree supprimé · branche gardée", level: "success" });
+/**
+ * The toast of a task Nettoyer removed the worktree of: `deletedBranch` when its branch went too,
+ * `branchError` when deleting it failed (the worktree is gone all the same).
+ */
+export function cleanedNotice(taskId, { deletedBranch = "", branchError = "", branch = "" } = {}) {
+  const title = `Tâche ${taskId} nettoyée`;
+  if (branchError) return { title, body: `Worktree supprimé · la branche ${branch} reste : ${branchError}`, level: "warning" };
+  if (deletedBranch) return { title, body: `Worktree et branche ${deletedBranch} supprimés`, level: "success" };
+  return { title, body: "Worktree supprimé · branche gardée", level: "success" };
+}

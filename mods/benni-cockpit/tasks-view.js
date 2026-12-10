@@ -68,11 +68,12 @@ export function addPlaceholder(machine, offline) {
 
 /**
  * What a row shows at its right when the pointer is elsewhere. agentMark: the status mark of its
- * live agent (markOf), or null when none.
+ * live agent (markOf), or null when none; leftover: a done task whose worktree is still on disk.
  */
-export function rightSlot(task, agentMark) {
+export function rightSlot(task, agentMark, { leftover = false } = {}) {
   if (agentMark) return { kind: "mark", mark: agentMark };
   if (task.status === "running") return { kind: "text", text: "sans agent" };
+  if (task.status === "closed" && leftover) return { kind: "text", text: "worktree restant" };
   if ((task.status === "todo" || task.status === "idea") && task.project) return { kind: "project", text: task.project };
   return null;
 }
@@ -96,10 +97,17 @@ const MOVES = [
   { action: "close", label: "Marquer fait" },
 ];
 
+/**
+ * Whether « Marquer fait » goes through the Nettoyer card: the task has a folder that is not its
+ * project's own checkout, so closing it must not leave a worktree behind.
+ */
+export const closesThroughClean = (task) => canApply(task, "close") && Boolean(task.folder) && task.worktree !== false;
+
 /** The « … » menu of a task: [{ action, label }]. */
 export function menuActions(task) {
+  const label = (move) => (move.action === "close" && closesThroughClean(task) ? "Marquer fait…" : move.label);
   return [
-    ...MOVES.filter(({ action }) => canApply(task, action)),
+    ...MOVES.filter(({ action }) => canApply(task, action)).map((move) => ({ ...move, label: label(move) })),
     ...(task.folder ? [{ action: "copyWorktree", label: "Copier le chemin du worktree" }] : []),
     { action: "copyTasksPath", label: "Ouvrir tasks.json" },
   ];
