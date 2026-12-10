@@ -12,7 +12,7 @@ import {
   admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, delegationsFileOf, terminalsRunningDelegationsOn, requestOfFile, isSafeId, resultMessage,
   delegationRunArgs, outputOfRead, truncateOutput,
 } from "./delegations.js";
-import { runAddressOf, terminalOutcomeOf } from "./capture.js";
+import { runAddressOf, terminalOutcomeOf, killLeftNothingRunning } from "./capture.js";
 import { readProjects } from "./projects-store.js";
 import { projectForFolder, repoOn, folderIn } from "./projects.js";
 import { worktreeFolder } from "./launch-plan.js";
@@ -35,6 +35,8 @@ const emptyFile = () => ({ version: 1, delegations: [] });
 const delegationIdOf = (path) => path.split("/").pop().replace(/\.json(\.taking-\d+)?$/, "");
 const isActive = (delegation) => delegation.status === "queued" || delegation.status === "running";
 const lastLines = (text, count) => String(text ?? "").replace(/\s+$/, "").split("\n").slice(-count).join("\n");
+// A requester's delegations.json can only be written while its machine answers.
+const isReachable = (key) => machineIsReady(machineOfKey(key));
 
 /** How an agent on `machine` runs deleg (the hook gives it the same path). */
 async function delegCommandOn(machine) {
@@ -161,11 +163,19 @@ export class Delegator {
       }
       return next;
     });
+    const unstopped = new Set();
     for (const id of cancelled) {
       const delegation = file.delegations.find((candidate) => candidate.id === id);
-      if (delegation?.status === "running") await this.stopRunning(key, delegation);
+      if (delegation?.status !== "running") continue;
+      try {
+        await this.stopRunning(key, delegation);
+      } catch (error) {
+        // Its marker stays, so the next look tries again.
+        unstopped.add(id);
+        console.log(`benni-cockpit: délégation ${id} : ${messageOf(error)}`);
+      }
     }
-    const leftovers = [...paths, ...cancelled.map((id) => `${folder}/cancel/${id}`)];
+    const leftovers = [...paths, ...cancelled.filter((id) => !unstopped.has(id)).map((id) => `${folder}/cancel/${id}`)];
     if (leftovers.length > 0) await exec("rm", ["-f", ...leftovers], { on: machine, timeout: LOOK_TIMEOUT_MS });
   }
 
@@ -182,21 +192,36 @@ export class Delegator {
     this.publish();
   }
 
-  /** Starts what the limit allows, follows the running ones, sends the results that wait. */
+  /**
+   * Starts what the limit allows, follows the running ones, sends the results that wait. A requester
+   * whose machine is away waits for its return, and one delegation's failure never holds up the others.
+   */
   async advance() {
-    const all = Object.entries(this.files).flatMap(([key, file]) => file.delegations.map((delegation) => ({ ...delegation, requester: key })));
+    const all = Object.entries(this.files).flatMap(([key, file]) => file.delegations.map((delegation) => ({ ...delegation, requester: key })))
+      .filter((delegation) => delegation.status !== "queued" || isReachable(delegation.requester));
     for (const delegation of startable(all, { isReady: (name) => machineIsReady(name) })) await this.begin(delegation.requester, delegation);
+    const each = async (delegation, step) => {
+      try {
+        await step();
+      } catch (error) {
+        console.log(`benni-cockpit: délégation ${delegation.id} : ${messageOf(error)}`);
+      }
+    };
     for (const [key, file] of Object.entries(this.files)) {
+      if (!isReachable(key)) continue;
       for (const delegation of file.delegations) {
         const slot = `${key}|${delegation.id}`;
-        if (delegation.status === "running" && delegation.terminal) await this.follow(key, delegation);
+        if (delegation.status === "running" && delegation.terminal) await each(delegation, () => this.follow(key, delegation));
         else if (delegation.status === "running" && !this.preparing.has(slot) && Date.now() - Date.parse(delegation.startedAt) > PREPARE_AT_MOST_MS) {
-          await this.change(key, (current) => finish(current, delegation.id, { error: "La préparation de la délégation a été interrompue." }, Date.now()));
+          await each(delegation, () => this.change(key, (current) => finish(current, delegation.id, { error: "La préparation de la délégation a été interrompue." }, Date.now())));
         }
       }
     }
     for (const [key, file] of Object.entries(this.files)) {
-      for (const delegation of file.delegations) if (!isActive(delegation) && !delegation.notified) await this.sendResult(key, delegation);
+      if (!isReachable(key)) continue;
+      for (const delegation of file.delegations) {
+        if (!isActive(delegation) && !delegation.notified) await each(delegation, () => this.sendResult(key, delegation));
+      }
     }
   }
 
@@ -267,7 +292,11 @@ export class Delegator {
         this.unreadable.set(slot, failures);
         if (failures >= UNREADABLE_LOOKS) {
           this.unreadable.delete(slot);
+          // A kill that may have failed keeps it running and watched: it must not run on outside the limit.
+          if (!killLeftNothingRunning(await hc(["kill", delegation.terminal]).catch(() => null))) return;
+          delete this.tails[slot];
           await this.change(key, (current) => finish(current, delegation.id, { error: "Le terminal de la délégation a disparu." }, Date.now()));
+          await hc(["rm", delegation.terminal]).catch(() => null);
         }
         return;
       }
@@ -286,11 +315,13 @@ export class Delegator {
     }
   }
 
-  /** Cancels a running delegation: its terminal ended, what it printed kept. */
+  /** Cancels a running delegation: its terminal ended, what it printed kept. Throws, nothing recorded, when the kill may have failed. */
   async stopRunning(key, delegation) {
     const slot = `${key}|${delegation.id}`;
     const output = delegation.terminal ? await terminalOutput(delegation.terminal) : "";
-    if (delegation.terminal) await hc(["kill", delegation.terminal]).catch(() => null);
+    if (delegation.terminal && !killLeftNothingRunning(await hc(["kill", delegation.terminal]).catch(() => null))) {
+      throw new Error(`la délégation ${delegation.id} n'a pas pu être arrêtée : réessaie.`);
+    }
     delete this.tails[slot];
     await this.change(key, (current) => cancel(current, delegation.id, Date.now(), { output }));
     if (delegation.terminal) await hc(["rm", delegation.terminal]).catch(() => null);
