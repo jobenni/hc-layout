@@ -53,18 +53,24 @@ export const machineLabel = (machineKey) => machineKey || "Cet ordinateur";
 /** The branch the Issues panel recognises as an issue's session: issue-<n>-<slug of its title>. */
 export const issueBranch = (issue) => branchFromTitle(`issue-${issue.number}-`, issue.title, "").replace(/-$/, "");
 
+/** The skills the dialog offers to put before Claude's first message. */
+export const LAUNCH_SKILLS = ["/grill-with-docs", "/ultracode", "/grill-with-ui", "/fix"];
+
+/** Whether the launch makes a worktree: what the dialog chose (`worktreeChoice`), else the project's setting. */
+export const usesWorktree = (project, worktreeChoice = null) => (typeof worktreeChoice === "boolean" ? worktreeChoice : project?.worktree !== false);
+
 /**
  * What the dialog shows under the field: { title, branch, folder, from, inPlace, repoError }, plus
  * `taskWorktree` when the branch is the existing task's own (`taskBranch`), whose worktree the
  * worker takes up again. branch: typed by hand (`branchEdit`), else an issue's, else the task's,
  * else the project's prefix plus the title's slug; null in place or before the brief has a line. folder: the worktree Herdr would make
- * (null while `worktreesDirectory` or `repoName` is unknown), or the project's folder in place.
+ * (null while `worktreesDirectory` or `repoName` is unknown), or the project's folder in place. worktree: the dialog's choice, else the project's.
  */
-export function launchPreview({ project, machine, brief, taskTitle = "", taskBranch = "", issue = null, branchEdit = null, worktreesDirectory, repoName }) {
+export function launchPreview({ project, machine, brief, taskTitle = "", taskBranch = "", issue = null, branchEdit = null, worktree = null, worktreesDirectory, repoName }) {
   const title = taskTitle || titleFromBrief(brief);
   const repo = repoOn(project, machine);
   const place = machineLabel(machine);
-  if (project.worktree === false) {
+  if (!usesWorktree(project, worktree)) {
     return { title, branch: null, folder: repo.path ? folderIn(repo.path, project.subfolder) : null, from: `sur place, sans worktree · ${place}`, inPlace: true, repoError: repo.error ?? null };
   }
   const derived = issue ? issueBranch(issue) : taskBranch || (title ? branchFromTitle(project.branchPrefix, title, "") : null);
@@ -97,15 +103,18 @@ export function launchProblems({ brief, preview, branchExists = false, folderExi
 
 /**
  * The worker's launch request (task-operations' queue): the project (or, ad hoc, its repo's path),
- * the machine, the brief, the branch the dialog showed, the existing task and the issue's link.
+ * the machine, the brief, the branch the dialog showed, whether it makes a worktree, the skill put
+ * before Claude's first message, the existing task and the issue's link.
  */
-export function launchRequest({ id, project, machine, brief, preview, taskId = null, issue = null }) {
+export function launchRequest({ id, project, machine, brief, preview, skill = "", taskId = null, issue = null }) {
   return {
     id, kind: "launch", machine, projectsMachine: "",
     projectId: project.adHoc ? "" : project.id,
     ...(project.adHoc ? { repoPath: project.repo[machine] } : {}),
     brief: String(brief ?? "").trim(),
+    worktree: !preview.inPlace,
     ...(preview.inPlace || !preview.branch ? {} : { branch: preview.branch }),
+    ...(skill ? { skill } : {}),
     ...(Number.isInteger(taskId) ? { taskId } : {}),
     ...(issue?.url ? { issueUrl: issue.url } : {}),
   };

@@ -54,3 +54,8 @@ test("session ids are random version 4 uuids, as claude --session-id wants", () 
   assert.equal(ids.size, 50);
   for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
+
+test("a skill opens the priming message, so Claude runs it on the rest", () => {
+  assert.equal(primingMessage({ brief: "Corriger le crash", skill: "/grill-with-docs" }), "/grill-with-docs Tâche :\nCorriger le crash");
+  assert.equal(primingMessage({ projectName: "hc", context: "Mods.", brief: "X", skill: "/fix" }).startsWith("/fix Contexte du projet hc :\n"), true);
+});

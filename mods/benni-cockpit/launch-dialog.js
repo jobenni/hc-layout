@@ -12,7 +12,7 @@ import { randomUuid, worktreeFolder } from "./launch-plan.js";
 import { checkout, localBranches, folderExists } from "./git-ops.js";
 import { REQUESTS_KEY, LAUNCHES_KEY, LAUNCH_SHOWN_KEY, worktreesDirectory, repoNameOf } from "./launcher.js";
 import {
-  projectChoices, machinesOf, initialChoice, launchPreview, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief, machineLabel,
+  projectChoices, machinesOf, initialChoice, usesWorktree, LAUNCH_SKILLS, launchPreview, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief, machineLabel,
 } from "./launch-form.js";
 import { ICONS, iconButton, textButton, scrollBody } from "./ui.js";
 import { LAUNCH_TARGET_KEY, LAUNCH_DIALOG } from "./launch-open.js";
@@ -41,7 +41,8 @@ function focusedPlace() {
 }
 
 /**
- * « + Claude » (role "launch", a 560 by 440 dialog): a project, one field, the title, branch and
+ * « + Claude » (role "launch", a 560 by 440 dialog): a project, its machine, worktree or in place,
+ * a skill to put before the first message, one field, the title, branch and
  * folder derived from it, then Lancer, which leaves a launch request for the worker and follows
  * its checklist (shared "benni.cockpit.launches") until Claude shows. Closing it never stops a
  * launch. What to prefill comes once through shared("benni.cockpit.launchTarget").
@@ -59,6 +60,8 @@ export class LaunchDialog {
     this.brief = initialBrief({ target: this.target, task: this.task, draft });
     this.choice = null; // { projectId, machine, machineLocked } once projects are known
     this.branchEdit = null; // the branch typed by hand, or null while it follows the title
+    this.worktreeChoice = null; // true or false once chosen here, null while it follows the project
+    this.skill = ""; // one of LAUNCH_SKILLS, or "" for none
     this.place = null; // { key, state, worktreesDirectory, repoName, branches, error } of the chosen repo
     this.folders = new Map(); // folder -> exists, as the machine said
     this.folderWanted = null;
@@ -124,6 +127,7 @@ export class LaunchDialog {
     const machines = machinesOf(project);
     const machine = this.choice?.machineLocked || machines.includes(this.choice?.machine) ? this.choice.machine : machines[0] ?? "";
     this.choice = { ...this.choice, projectId, machine };
+    this.worktreeChoice = null;
     cx.notify();
   }
 
@@ -136,7 +140,7 @@ export class LaunchDialog {
   loadPlace(project, machine, cx) {
     const repo = repoOn(project, machine);
     const key = placeKey(project, machine);
-    if (this.place?.key === key || this.sample || !repo.path || project.worktree === false || !machineReady(machine)) return;
+    if (this.place?.key === key || this.sample || !repo.path || !usesWorktree(project, this.worktreeChoice) || !machineReady(machine)) return;
     this.place = { key, state: "loading" };
     const on = machineOfKey(machine);
     cx.spawn(async (cx) => {
@@ -181,7 +185,7 @@ export class LaunchDialog {
     const taskRoot = this.task?.branch && place ? worktreeFolder(place.worktreesDirectory, place.repoName, this.task.branch) : null;
     const taskBranch = taskRoot && (this.task.folder === taskRoot || this.task.folder?.startsWith(`${taskRoot}/`)) ? this.task.branch : "";
     const preview = launchPreview({
-      project, machine, brief: this.brief, taskTitle: this.task?.title ?? "", taskBranch, issue: this.target?.issue ?? null, branchEdit: this.branchEdit,
+      project, machine, brief: this.brief, taskTitle: this.task?.title ?? "", taskBranch, issue: this.target?.issue ?? null, branchEdit: this.branchEdit, worktree: this.worktreeChoice,
       worktreesDirectory: place?.worktreesDirectory ?? null, repoName: place?.repoName ?? null,
     });
     if (cx && preview.folder) this.checkFolder(preview.folder, machine, cx);
@@ -202,7 +206,7 @@ export class LaunchDialog {
     const form = this.form(null);
     if (!form.project || !form.canLaunch) return;
     const request = launchRequest({
-      id: randomUuid(), project: form.project, machine: form.machine, brief: this.brief, preview: form.preview,
+      id: randomUuid(), project: form.project, machine: form.machine, brief: this.brief, preview: form.preview, skill: this.skill,
       taskId: this.task?.id ?? null, issue: this.target?.issue ?? null,
     });
     if (!form.project.adHoc) localStorage.setItem("launch.project", form.project.id);
@@ -303,6 +307,29 @@ export class LaunchDialog {
       })));
   }
 
+  worktreeChips(form, t) {
+    const worktree = usesWorktree(form.project, this.worktreeChoice);
+    const option = (value, text, tooltip) => this.chip(`launch-worktree-${value ? "new" : "in-place"}`, text, t, {
+      chosen: worktree === value, tooltip, onPress: (cx) => { this.worktreeChoice = value; cx.notify(); },
+    });
+    return v_flex().gap(6)
+      .child(this.label("Worktree", t))
+      .child(h_flex().flex_wrap().gap(6)
+        .child(option(true, "Nouveau worktree", "Une branche et un dossier pour cette tâche"))
+        .child(option(false, "Sur place", "Dans le dépôt, sur sa branche courante")));
+  }
+
+  skillChips(t) {
+    const option = (skill, text) => this.chip(`launch-skill-${skill.replace("/", "") || "none"}`, text, t, {
+      chosen: this.skill === skill, onPress: (cx) => { this.skill = skill; cx.notify(); },
+    });
+    return v_flex().gap(6)
+      .child(this.label("Skill", t))
+      .child(h_flex().flex_wrap().gap(6)
+        .child(option("", "Aucun"))
+        .children(LAUNCH_SKILLS.map((skill) => option(skill, skill))));
+  }
+
   briefField(t) {
     return v_flex().gap(4)
       .child(this.label("Que doit faire Claude ?", t))
@@ -378,6 +405,8 @@ export class LaunchDialog {
       .child(v_flex().gap(6).child(this.label("Projet", t)).child(this.projectChips(form, t)).children(this.problemLines(form, "project", t))
         .children((this.projectsEntry()?.errors ?? []).map((error) => div().text_size(11).text_color(t.dim).whitespace_normal().child(error))))
       .children([this.machineChips(form, t)].filter(Boolean))
+      .child(this.worktreeChips(form, t))
+      .child(this.skillChips(t))
       .child(this.briefField(t))
       .child(this.derivedRows(form, t))));
   }
@@ -399,6 +428,7 @@ export class LaunchDialog {
     return scrollBody("launch-progress", v_flex().child(v_flex().flex_none().gap(14)
       .child(v_flex().gap(2)
         .child(this.infoRow("Projet", div().flex_1().min_w(0).truncate().text_color(t.foreground).child(form.project?.name ?? ""), t))
+        .when(Boolean(this.skill), (el) => el.child(this.infoRow("Skill", div().flex_1().min_w(0).truncate().text_color(t.foreground).child(this.skill), t)))
         .child(this.derivedRows(form, t)))
       .child(v_flex().gap(4)
         .child(div().text_size(13).font_semibold().child(checklist.heading))
@@ -456,8 +486,8 @@ export class LaunchDialog {
     return this.frame("cockpit-launch", [this.formBody(form, t), this.footer(form, t)], t);
   }
 
-  // Under `herdr-app check`: the form (branch typed by hand, a validation line), a launch under way,
-  // a failed one, and the dialog without any project.
+  // Under `herdr-app check`: the form (branch typed by hand, a validation line, in place with a
+  // skill), a launch under way, a failed one, and the dialog without any project.
   checkViews(cx, t) {
     const views = [];
     this.branchEdit = null;
@@ -465,10 +495,15 @@ export class LaunchDialog {
     this.branchEdit = "feat/a..b";
     views.push(this.view(cx, t));
     this.branchEdit = null;
+    this.worktreeChoice = false;
+    this.skill = LAUNCH_SKILLS[0];
+    views.push(this.view(cx, t));
+    this.worktreeChoice = null;
     const form = this.form(cx);
     this.phase = "launching";
     for (const entry of this.sample.entries) views.push(this.frame("cockpit-launch-check", [this.launchingBody(form, entry, t), this.launchingFooter(entry, t)].filter(Boolean), t));
     this.phase = "form";
+    this.skill = "";
     views.push(this.frame("cockpit-launch-none", [this.noProjectBody(t)], t));
     return v_flex().children(views.map((view) => div().h(LAUNCH_DIALOG.height).flex_none().child(view)));
   }

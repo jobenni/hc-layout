@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { projectChoices, machinesOf, initialChoice, launchPreview, issueBranch, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief } from "../../mods/benni-cockpit/launch-form.js";
+import { projectChoices, machinesOf, initialChoice, usesWorktree, launchPreview, issueBranch, launchProblems, launchRequest, launchChecklist, retryRequest, initialBrief } from "../../mods/benni-cockpit/launch-form.js";
 import { validateProjects } from "../../mods/benni-cockpit/projects.js";
 
 const { projects } = validateProjects({ version: 1, projects: [
@@ -110,9 +110,9 @@ test("in place, neither branch nor folder is checked", () => {
 test("the request carries the project, the machine, the brief and the branch shown, so the worker makes no other", () => {
   const shown = launchPreview({ project: projects[0], machine: "", brief: "  Export CSV\n", ...where });
   assert.deepEqual(launchRequest({ id: "r1", project: projects[0], machine: "", brief: "  Export CSV\n", preview: shown }),
-    { id: "r1", kind: "launch", machine: "", projectsMachine: "", projectId: "hc", brief: "Export CSV", branch: "feat/export-csv" });
+    { id: "r1", kind: "launch", machine: "", projectsMachine: "", projectId: "hc", brief: "Export CSV", worktree: true, branch: "feat/export-csv" });
   const onTask = launchRequest({ id: "r2", project: projects[2], machine: "", brief: "Bench", preview: launchPreview({ project: projects[2], machine: "", brief: "Bench", ...where }), taskId: 11 });
-  assert.deepEqual(onTask, { id: "r2", kind: "launch", machine: "", projectsMachine: "", projectId: "eve", brief: "Bench", taskId: 11 });
+  assert.deepEqual(onTask, { id: "r2", kind: "launch", machine: "", projectsMachine: "", projectId: "eve", brief: "Bench", worktree: false, taskId: 11 });
 });
 
 test("an issue's request names its link, and its repo when no project holds it", () => {
@@ -120,7 +120,7 @@ test("an issue's request names its link, and its repo when no project holds it",
   const [adHoc] = projectChoices([], target);
   const shown = launchPreview({ project: adHoc, machine: "wsl", brief: "Le cast", issue: target.issue, ...where });
   assert.deepEqual(launchRequest({ id: "r3", project: adHoc, machine: "wsl", brief: "Le cast", preview: shown, issue: target.issue }),
-    { id: "r3", kind: "launch", machine: "wsl", projectsMachine: "", projectId: "", repoPath: "/home/j/other", brief: "Le cast", branch: "issue-42-le-cast-de-since", issueUrl: "https://github.com/j/x/issues/42" });
+    { id: "r3", kind: "launch", machine: "wsl", projectsMachine: "", projectId: "", repoPath: "/home/j/other", brief: "Le cast", worktree: true, branch: "issue-42-le-cast-de-since", issueUrl: "https://github.com/j/x/issues/42" });
 });
 
 const step = (key, state, text, error = "") => ({ key, state, text, error });
@@ -163,4 +163,24 @@ test("an existing task keeps its own branch, and its worktree already there is t
     { lines: [{ row: "folder", text: "Le worktree de la tâche sera repris.", tone: "muted" }], canLaunch: true });
   const renamed = launchPreview({ project: projects[0], machine: "", brief: "Export", taskBranch: "feat/export", branchEdit: "feat/other", ...where });
   assert.equal(renamed.taskWorktree, undefined);
+});
+
+test("the dialog's worktree choice overrides the project's, both ways, and reaches the request", () => {
+  assert.equal(usesWorktree(projects[0]), true);
+  assert.equal(usesWorktree(projects[2]), false);
+  assert.equal(usesWorktree(projects[2], true), true);
+  const inPlace = launchPreview({ project: projects[0], machine: "", brief: "Corriger", worktree: false, ...where });
+  assert.equal(inPlace.inPlace, true);
+  assert.equal(inPlace.branch, null);
+  assert.equal(launchRequest({ id: "r4", project: projects[0], machine: "", brief: "Corriger", preview: inPlace }).worktree, false);
+  const made = launchPreview({ project: projects[2], machine: "", brief: "Corriger", worktree: true, ...where });
+  assert.deepEqual([made.inPlace, made.branch], [false, "corriger"]);
+  assert.equal(launchRequest({ id: "r5", project: projects[2], machine: "", brief: "Corriger", preview: made }).branch, "corriger");
+});
+
+test("the chosen skill travels in the request, apart from the brief, and none adds nothing", () => {
+  const shown = launchPreview({ project: projects[0], machine: "", brief: "Export CSV", ...where });
+  const request = launchRequest({ id: "r6", project: projects[0], machine: "", brief: "Export CSV", preview: shown, skill: "/fix" });
+  assert.deepEqual([request.skill, request.brief], ["/fix", "Export CSV"]);
+  assert.equal("skill" in launchRequest({ id: "r7", project: projects[0], machine: "", brief: "Export CSV", preview: shown, skill: "" }), false);
 });

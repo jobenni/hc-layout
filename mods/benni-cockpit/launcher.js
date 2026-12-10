@@ -197,7 +197,7 @@ export class Launcher {
 
   /**
    * request: { id, machine (key), projectsMachine (key, "" by default), projectId, brief, title?,
-   * branch?, taskId?, issueUrl?, focus? }; projectId "" with repoPath: an issue's repo that no
+   * branch?, worktree?, skill?, taskId?, issueUrl?, focus? }; worktree: the dialog's choice, else the project's; projectId "" with repoPath: an issue's repo that no
    * project declares, launched with every project default. The task first (À faire), then the worktree, then the
    * task En cours with its new session, then the space and its agent.
    */
@@ -241,7 +241,8 @@ export class Launcher {
 
       let folder;
       let branch;
-      if (project.worktree) {
+      const worktree = typeof request.worktree === "boolean" ? request.worktree : project.worktree;
+      if (worktree) {
         entry = this.step(entry, "worktree", "running", { baseRef: project.baseRef });
         const main = (await checkout(repo.path, machine)).main;
         branch = request.branch || task.branch;
@@ -269,7 +270,7 @@ export class Launcher {
       }
       const brief = existing && String(request.brief ?? "").trim() ? String(request.brief).trim() : null;
       task = await this.writeTask(machineKey, task.id, (current) => ({
-        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, updatedAt: nowIso(),
+        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, worktree, updatedAt: nowIso(),
       }));
 
       const sessionId = randomUuid();
@@ -282,7 +283,7 @@ export class Launcher {
       const opened = await this.openAgentSpace(entry, {
         machineKey, task, sessionId, folder,
         argv: newSessionArgv(sessionId, tab),
-        priming: primingMessage({ projectName: project.name, context, brief: task.brief || task.title, issueUrl: request.issueUrl }),
+        priming: primingMessage({ projectName: project.name, context, brief: task.brief || task.title, issueUrl: request.issueUrl, skill: request.skill }),
         focus: request.focus !== false,
       });
       entry = opened.entry;
@@ -407,7 +408,7 @@ export class Launcher {
   /** « Recréer depuis la branche »: the task's worktree again, at the place its project gives it. */
   async recreateWorktree(project, machineKey, task) {
     const machine = machineOfKey(machineKey);
-    if (!project || !project.worktree || !task.branch) throw new Error("la tâche n'a ni projet à worktree ni branche : impossible de recréer son worktree.");
+    if (!project || !(task.worktree ?? project.worktree) || !task.branch) throw new Error("la tâche n'a ni projet à worktree ni branche : impossible de recréer son worktree.");
     const repo = repoOn(project, machineKey);
     if (repo.error) throw new Error(repo.error);
     const main = (await checkout(repo.path, machine)).main;
@@ -468,8 +469,8 @@ export class Launcher {
       if (!task.folder || !(await folderExists(task.folder, machine))) throw new Error(`le dossier ${task.folder || "de la tâche"} n'existe plus.`);
       const project = await this.projectOf(machineOfKey(request.projectsMachine ?? ""), task, { strict: false });
       const found = await checkout(task.folder, machine).catch(() => null);
-      // Not a git checkout, or a project worked in place: nothing to remove.
-      if (!found || project?.worktree === false) {
+      // Not a git checkout, or a task worked in place (older tasks: their project's setting): nothing to remove.
+      if (!found || (task.worktree ?? project?.worktree) === false) {
         this.done(this.step(entry, "check", "done", {}), { outcome: "in-place", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
         return true;
       }
