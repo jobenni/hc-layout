@@ -71,7 +71,10 @@ export class CockpitWorker {
     this.keepOpenState();
     cx.timer.every(LOCAL_LOOK_MS, (cx) => this.lookAtLocal(cx));
     cx.timer.every(REMOTE_POLL_MS, (cx) => this.pollRemotes(cx));
-    cx.timer.every(HOOK_CHECK_MS, (cx) => this.checkHook(cx));
+    cx.timer.every(HOOK_CHECK_MS, (cx) => {
+      this.checkHook(cx);
+      this.syncToolsOn(null, cx);
+    });
     cx.timer.every(OPEN_STATE_MS, () => this.keepOpenState());
     cx.spawn(async (cx) => {
       for (;;) {
@@ -167,7 +170,7 @@ export class CockpitWorker {
     const knownSessions = Object.fromEntries(
       Object.entries(this.contracts[key]?.sessions ?? {}).map(([terminal, { sessionId }]) => [terminal, sessionId]),
     );
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       let asking = null;
       try {
         const contract = await readContractOn(machine, {
@@ -202,11 +205,13 @@ export class CockpitWorker {
     const live = agents();
     const spaceMachines = new Map(spaces().map((space) => [space.id, space.machine ?? null]));
     const previous = shared(AGENTS_KEY);
+    const awayMachines = new Set(machines().filter((m) => m.name && m.layout !== "ready").map((m) => m.name));
     const model = buildAgentsModel(live, {
       machineOf: (agent) => machineOfAgent(agent, spaceMachines),
       contracts: this.contracts,
       previous: previous && typeof previous === "object" ? previous : {},
       now: Date.now(),
+      awayMachines,
     });
     this.setIfChanged(AGENTS_KEY, model);
     this.setIfChanged(SIGNAL_KEY, signalOf(live, model));

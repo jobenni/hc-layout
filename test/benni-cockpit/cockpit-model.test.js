@@ -145,3 +145,13 @@ test("an agent's machine is its space's, else the prefix of its address", () => 
   assert.equal(machineOfAgent({ address: "vps/t9", space: "unknown" }, spaceMachines), "vps");
   assert.equal(machineOfAgent({ address: "t9", space: "unknown" }, spaceMachines), null);
 });
+
+test("the entries of a machine that is away are kept even when its agents are not listed", () => {
+  const previous = {
+    "wsl/t3": { machine: "wsl", sessionId: "s9", title: "Export CSV", ask: "?", askAt: NOW - 60000 },
+    t9: { machine: "", sessionId: "s5", title: "Fini", ask: null, askAt: null },
+  };
+  const model = buildAgentsModel([], { ...here, contracts: {}, previous, now: NOW, awayMachines: new Set(["wsl"]) });
+
+  assert.deepEqual(model, { "wsl/t3": previous["wsl/t3"] });
+});

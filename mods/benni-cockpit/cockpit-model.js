@@ -46,10 +46,15 @@ const UNREAD_CONTRACT = { sessions: {}, files: {} };
 /**
  * agents: agents() entries. machineOf(agent): its machine name, null here. contracts: { [machineKey]:
  * readMachineContract's result, or undefined when that machine has not been read }: its agents then
- * keep their previous entry. previous: the model published before. Returns { [address]: entry }.
+ * keep their previous entry. previous: the model published before. awayMachines: machine keys not
+ * connected now, whose previous entries stay even when agents() does not list their agents, so their
+ * question times survive a reconnection. Returns { [address]: entry }.
  */
-export function buildAgentsModel(agents, { machineOf, contracts, previous = {}, now }) {
+export function buildAgentsModel(agents, { machineOf, contracts, previous = {}, now, awayMachines = new Set() }) {
   const model = {};
+  for (const [address, entry] of Object.entries(previous)) {
+    if (awayMachines.has(entry?.machine)) model[address] = entry;
+  }
   for (const agent of agents) {
     const machine = machineOf(agent) ?? null;
     const machineKey = machine ?? "";
