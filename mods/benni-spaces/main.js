@@ -111,8 +111,6 @@ const iconButton = (id, icon, tooltip, t) => h_flex().id(id).size(ICON_BUTTON).f
 
 // The thread from a space's (or a routine's) avatar down through the sessions nested under it.
 const nestingGuide = (x, height, t) => div().absolute().left(x).top(0).w(1).h(height).bg(t.dim + "66");
-const routinesMark = (size, t) => h_flex().size(size).flex_none().rounded(5).bg(t.raised).items_center().justify_center()
-  .child(svg("mods/workspace-chrome/clock.svg").size(size * 0.67).text_color(t.muted));
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
@@ -807,7 +805,6 @@ export default class Spaces extends View {
 
   // A space's letter on its color, or only a dot of its color when Settings › Look › Marque des spaces says so.
   spaceMark(spaceId, name, size) {
-    if (isRoutinesSpace(spaceId)) return routinesMark(size, theme());
     const color = (shared("space.colors") ?? {})[spaceId] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? theme()[color]);
     if (layoutOptions().space_marks === "color") {
