@@ -49,13 +49,13 @@ test("the login shell wrapper is the one benni-routines uses, line for line", ()
 
 test("the priming message holds the project context, then the brief, then the issue; never the contract", () => {
   const message = primingMessage({ projectName: "hc-layout", context: "  Mods Herdr en JS.\nTests : node --test.\n", brief: "Ajouter l'export CSV\nDans le menu …", issueUrl: "https://github.com/x/y/issues/4" });
-  assert.equal(message, "Contexte du projet hc-layout :\nMods Herdr en JS.\nTests : node --test.\n\nTâche :\nAjouter l'export CSV\nDans le menu …\n\nIssue : https://github.com/x/y/issues/4");
+  assert.equal(message, "Contexte du projet hc-layout :\nMods Herdr en JS.\nTests : node --test.\n\nAjouter l'export CSV\nDans le menu …\n\nIssue : https://github.com/x/y/issues/4");
   assert.doesNotMatch(message, /Cockpit benni|benni\/cockpit|titles\//);
 });
 
 test("without context the message is the brief alone; an issue already in the brief is not repeated", () => {
-  assert.equal(primingMessage({ context: "  \n", brief: "Traite l'issue https://x/4" , issueUrl: "https://x/4" }), "Tâche :\nTraite l'issue https://x/4");
-  assert.equal(primingMessage({ brief: "Lire le mergeStatus ADO" }), "Tâche :\nLire le mergeStatus ADO");
+  assert.equal(primingMessage({ context: "  \n", brief: "Traite l'issue https://x/4" , issueUrl: "https://x/4" }), "Traite l'issue https://x/4");
+  assert.equal(primingMessage({ brief: "Lire le mergeStatus ADO" }), "Lire le mergeStatus ADO");
 });
 
 test("the message never starts with a dash, so claude can't take it for an option", () => {
@@ -70,6 +70,6 @@ test("session ids are random version 4 uuids, as claude --session-id wants", () 
 });
 
 test("a skill opens the priming message, so Claude runs it on the rest", () => {
-  assert.equal(primingMessage({ brief: "Corriger le crash", skill: "/grill-with-docs" }), "/grill-with-docs Tâche :\nCorriger le crash");
+  assert.equal(primingMessage({ brief: "Corriger le crash", skill: "/grill-with-docs" }), "/grill-with-docs Corriger le crash");
   assert.equal(primingMessage({ projectName: "hc", context: "Mods.", brief: "X", skill: "/fix" }).startsWith("/fix Contexte du projet hc :\n"), true);
 });

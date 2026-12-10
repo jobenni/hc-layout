@@ -59,17 +59,18 @@ export const resumeArgv = (sessionId, choice = {}) => viaLoginShell(["--resume",
 /**
  * Claude's first message: the project's context file, then the brief, then the issue's link when
  * the brief does not hold it. The contract's instructions come from the SessionStart hook, never
- * from here. It starts with a heading, so it never starts with a dash; with a skill ("/fix"), with
- * that skill then a space, so Claude runs it on the rest.
+ * from here. A leading space keeps a brief that starts with a dash from being read as an option;
+ * with a skill ("/fix"), it starts with that skill then a space, so Claude runs it on the rest.
  */
 export function primingMessage({ projectName = "", context = "", brief = "", issueUrl = "", skill = "" }) {
   const parts = [];
   const contextText = String(context ?? "").trim();
   if (contextText) parts.push(`Contexte du projet${projectName ? ` ${projectName}` : ""} :\n${contextText}`);
-  parts.push(`Tâche :\n${String(brief ?? "").trim()}`);
+  parts.push(String(brief ?? "").trim());
   if (issueUrl && !String(brief ?? "").includes(issueUrl)) parts.push(`Issue : ${issueUrl}`);
   const message = parts.join("\n\n");
-  return skill ? `${skill} ${message}` : message;
+  if (skill) return `${skill} ${message}`;
+  return message.startsWith("-") ? ` ${message}` : message;
 }
 
 /** Repeated from benni-routines store.js: a version 4 uuid. */
