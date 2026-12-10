@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Cockpit",
+  "palette": [
+    { "title": "Cockpit : afficher ou masquer", "command": "layout.toggle", "args": { "id": "cockpit" }, "words": "agents tâches disques questions" }
+  ]
+}

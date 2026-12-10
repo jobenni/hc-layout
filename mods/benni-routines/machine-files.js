@@ -1,5 +1,6 @@
 // A machine's own benni files, read and written on that machine. Repeated verbatim in benni-spaces,
-// benni-settings and benni-routines (Herdr refuses imports between mods): change all three together.
+// benni-settings, benni-routines and benni-cockpit (Herdr refuses imports between mods): change all
+// four together.
 //
 // Paths are relative to the machine's Herdr app folder: appHome() here, ~/.config/herdr-app on another
 // machine (which may only run herdr-core, so the folders are made on the first write).
