@@ -559,8 +559,8 @@ export default class Spaces extends View {
     const holdsActiveSpace = rows.some((r) => r.w.active);
     const tab = h_flex().id(`workspace-${machineKey(machine)}-${ws.id}`).flex_none().items_center().rounded(6).cursor_pointer()
       .when(dropping, (el) => el.bg(t.accent + "26"))
-      .when(!dropping && selected, (el) => el.bg(t.selected))
-      .when(!dropping && !selected, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!dropping && selected, (el) => el.bg(t.popover).shadow_xs())
+      .when(!dropping && !selected, (el) => el.hover((s) => s.text_color(t.foreground)))
       .on_click((_e, cx) => this.selectWorkspace(machine, ws.id, cx))
       .on_mouse_down("right", () => openSettings(machine))
       .tooltip(`${ws.name} · ${rows.length} space${rows.length > 1 ? "s" : ""}`);
@@ -570,9 +570,8 @@ export default class Spaces extends View {
     }
     return this.workspaceDropTarget(tab, machine, ws).h(24).flex_grow(1).flex_shrink_0().justify_center().px(10).gap(6)
       .text_size(11.5).font_semibold().text_color(selected ? t.foreground : t.muted)
-      .when(selected, (el) => el.shadow_xs())
       .child(ws.name)
-      .child(div().text_size(10.5).font_medium().text_color(t.dim).child(String(rows.length)))
+      .child(countPill(rows.length, t, selected ? t.accent : null))
       .when(holdsActiveSpace && !selected, (el) => el.child(div().size(5).rounded_full().flex_none().bg(t.accent)));
   }
 
@@ -584,8 +583,8 @@ export default class Spaces extends View {
     if (collapsed) return v_flex().flex_none().gap(2).pb(6).children(tabs);
     // A segmented control: the tabs share one hairline track.
     return h_flex().flex_none().h(36).px(8).items_center()
-      .child(h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_1().min_w(0).h(30).p(2).gap(2).items_center().rounded(9)
-        .border_1().border_color(t.border).overflow_x_scroll().children(tabs));
+      .child(h_flex().id(`workspace-tabs-${machineKey(machine)}`).flex_1().min_w(0).h(30).p(3).gap(2).items_center().rounded(9)
+        .bg(t.hover).overflow_x_scroll().children(tabs));
   }
 
   // A machine's routines, each with the sessions of the tabs its runs opened in the Routines space ("<routine> · HH:MM");
@@ -616,7 +615,7 @@ export default class Spaces extends View {
   }
 
   routineRow(machine, routine, isRunning, nextRun, t) {
-    const status = isRunning ? div().text_color(t.working).child("en cours")
+    const status = isRunning ? h_flex().h(16).px(6).rounded_full().items_center().bg(t.working + "1f").font_medium().child("en cours")
       : !routine.enabled ? div().child("désactivée")
       : nextRun ? div().child(nextRunText(nextRun)) : div().child("—");
     const tint = isRunning ? t.working : t.accent;
@@ -681,7 +680,8 @@ export default class Spaces extends View {
     if (collapsed) return div().h(2).flex_none();
     const dropping = this.pressed !== null && this.over === workspaceDropKey(machine, ws.id);
     return this.workspaceDropTarget(h_flex().id(`workspace-empty-${machineKey(machine)}-${ws.id}`).h(28).mx(4).flex_none().items_center().justify_center()
-      .rounded(7).border_1().border_color(dropping ? t.accent : t.border).text_size(11.5).text_color(t.dim), machine, ws)
+      .rounded(7).border_1().border_dashed().border_color(dropping ? t.accent : t.input).when(dropping, (el) => el.bg(t.accent + "14"))
+      .text_size(11.5).text_color(dropping ? t.accent : t.dim), machine, ws)
       .child(this.pressed !== null ? "Déposer ici" : "Glisse un space ici");
   }
 
@@ -1093,7 +1093,7 @@ export default class Spaces extends View {
       const folded = this.folded.has(m);
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      const head = h_flex().id(`machine-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(ROW_RADIUS).text_size(11).font_semibold().text_color(t.muted)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -1116,8 +1116,8 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
-          .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); this.newSpaceOn(m); }).child("+")))
+          .when(connected, el => el.child(iconButton(`machine-add-${m ?? "local"}`, "mods/workspace-chrome/plus.svg", `Nouveau space sur ${m ?? "cet ordinateur"}`, t)
+            .on_click((_e, cx) => { cx.stop_propagation(); this.newSpaceOn(m); })))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
@@ -1168,9 +1168,15 @@ export default class Spaces extends View {
       .items_center()
       .text_size(11.5)
       .text_color(t.dim)
+      .when(Boolean(branch), (el) => el.child(svg("mods/workspace-chrome/git-branch.svg").size(10).flex_none()))
       .when(Boolean(where), (el) => el.child(div().min_w(0).truncate().child(where)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
-      .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
+      .when(g.ahead > 0, (el) => el.child(this.drift(`\u2191${g.ahead}`, t.ansi2)))
+      .when(g.behind > 0, (el) => el.child(this.drift(`\u2193${g.behind}`, t.ansi1)));
+  }
+
+  // Commits ahead or behind its upstream, in a small pill of their color.
+  drift(text, tint) {
+    return h_flex().h(15).px(4).flex_none().items_center().rounded(4).bg(tint + "1f").text_size(10.5).font_semibold().text_color(tint).child(text);
   }
 
   // Shown on a folded space: one pill per CLI (Claude, OpenCode, ...) with its session count,
@@ -1225,7 +1231,7 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .rounded(ROW_RADIUS)
-      .when(on, (el) => el.bg(t.selected))
+      .when(on, (el) => el.bg(t.selected).child(div().absolute().left(-6).top(8).bottom(8).w(3).rounded_full().bg(t.accent)))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
@@ -1292,8 +1298,18 @@ export default class Spaces extends View {
   // Herdr's own settings, with a dot when an app update is ready: the native footer that held it is not in this layout.
   herdrSettingsButton(t, collapsed) {
     const updateReady = div().size(6).rounded_full().bg(t.accent);
-    return h_flex().flex_none().border_t(1).border_color(t.border).px(8).pt(6).pb(8)
-      .when(collapsed, (el) => el.px(0).justify_center())
+    const layoutUpdate = shared(UPDATE_KEY);
+    const layoutOutdated = Boolean(layoutUpdate?.installed && layoutUpdate.latest && layoutUpdate.installed !== layoutUpdate.latest);
+    return v_flex().flex_none().border_t(1).border_color(t.border).px(8).pt(6).pb(8).gap(4)
+      .when(collapsed, (el) => el.px(0).items_center())
+      .when(layoutOutdated && !collapsed, (el) => el.child(h_flex().id("layout-update").h(30).px(SPACE_ROW_PADDING).gap(SPACE_GAP).items_center().rounded(ROW_RADIUS)
+        .bg(t.accent + "14").border_1().border_color(t.accent + "40").text_size(12).text_color(t.accent).cursor_pointer()
+        .hover((s) => s.bg(t.accent + "26"))
+        .tooltip(`Layout ${chosenChannel() === "canary" ? "Canary" : "Stable"} : ${String(layoutUpdate.installed).slice(0, 7)} → ${String(layoutUpdate.latest).slice(0, 7)}`)
+        .on_click(() => openOverlay({ mod: "benni-settings", kind: "dialog", width: 680, height: 460 }))
+        .child(svg("mods/git-graph/icons/refresh.svg").size(13).flex_none())
+        .child(div().flex_1().min_w(0).truncate().font_medium().child("Mise à jour du layout"))
+        .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none())))
       .child(h_flex().id("herdr-settings").flex_1().h(28).px(SPACE_ROW_PADDING).gap(SPACE_GAP).items_center().rounded(ROW_RADIUS).cursor_pointer()
         .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .when(collapsed, (el) => el.flex_none().relative().w(32).px(0).justify_center().tooltip("Settings"))
@@ -1331,7 +1347,9 @@ export default class Spaces extends View {
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(2).items_center()
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child("Spaces")))
+        .when(!collapsed, el => el.child(h_flex().flex_1().gap(7).items_center()
+          .child(div().text_size(11).font_semibold().text_color(t.muted).child("Spaces"))
+          .child(countPill(listedSpaces().length, t))))
         .when(!collapsed, el => el.child(iconButton("space-fold-all", `mods/benni-spaces/chevrons-${this.allSpacesFolded() ? "up-down" : "down-up"}.svg`, this.allSpacesFolded() ? "Tout déplier" : "Tout replier", t)
           .on_click((_e, cx) => this.toggleAllSpacesFold(cx))))
         .child(iconButton("space-new", "mods/workspace-chrome/plus.svg", "Nouveau space", t)
