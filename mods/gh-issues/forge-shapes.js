@@ -1,6 +1,3 @@
-// Repeated verbatim in gh-issues and benni-spaces (Herdr refuses imports between mods): change both
-// together, with the other forge files (forge.js, git.js, github.js, azure-devops.js, forge-shapes.js).
-//
 // What a PR's forge answer says about its merge and its review threads, without herdr: tested by
 // node --test against payloads captured from gh and Azure DevOps.
 

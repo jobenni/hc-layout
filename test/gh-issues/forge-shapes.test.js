@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { githubMergeState, githubThreads, adoMergeState, adoThreads } from "../../mods/benni-spaces/forge-shapes.js";
+import { githubMergeState, githubThreads, adoMergeState, adoThreads } from "../../mods/gh-issues/forge-shapes.js";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 

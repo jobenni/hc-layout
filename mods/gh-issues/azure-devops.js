@@ -1,6 +1,3 @@
-// Repeated verbatim in gh-issues and benni-spaces (Herdr refuses imports between mods): change both
-// together, with the other forge files (forge.js, git.js, github.js, azure-devops.js, forge-shapes.js).
-
 import { exec } from "herdr";
 import { adoMergeState, adoThreads } from "./forge-shapes.js";
 

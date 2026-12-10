@@ -5,10 +5,8 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates, layoutOptions, settings } from "herdr";
+import { spaces, machines, panes, agents, setAgentOrder, run, openOverlay, notify, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, appHome, checking, updates, layoutOptions } from "herdr";
 import { machineKey } from "./machine-files.js";
-import { forgeOf, checksSummary } from "./forge.js";
-import { problemsOf, toAnnounce, forgetSolved, handOver, unhandedProblems, problemLine, handedLabel, notificationsOf, confierMessage } from "./pr-problems.js";
 import { DEFAULT_WORKSPACE, readWorkspaces, workspaceOfSpace, changeWorkspaces, syncWorkspaces } from "./workspaces-store.js";
 
 // The layout's update check, repeated in benni-spaces and benni-settings (Herdr refuses imports between mods).
@@ -76,8 +74,6 @@ function place(s, ps) {
 }
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const RAIL_CELL = 32;
-const RAIL_SESSION_CELL = 32;
-const RAIL_SESSION_AVATAR = 18;
 // Session rows line up with the space row above: icon under its name, the guide under its avatar.
 const SESSION_ICON = 14;
 const SESSION_GAP = 8;
@@ -93,12 +89,8 @@ const sessionGuide = (tree) => (tree ? WORKTREE_GUIDE_X : AVATAR_GUIDE_X);
 const SIDE_MIN = 48;
 // The sidebar's one look: color only says a status, everything else is neutral type and hairlines.
 const ROW_RADIUS = 7;
-const CARD_RADIUS = 10;
 const SECTION_TITLE_HEIGHT = 28;
 const SECTION_TITLE_INSET = 16;
-// The session cards grow with their count up to this share of the sidebar, then scroll, so the spaces keep the rest.
-const SESSION_CARDS_MAX_SHARE = 0.5;
-const SESSION_CARDS_MAX_HEIGHT_UNMEASURED = 400;
 const ICON_BUTTON = 22;
 // A space's avatar column: nested rows hang a 1px guide from its center.
 const SPACE_ROW_PADDING = 8;
@@ -107,21 +99,10 @@ const SPACE_DOT = 9;
 const SPACE_GAP = 9;
 const AVATAR_GUIDE_X = SPACE_ROW_PADDING + SPACE_AVATAR / 2;
 const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };
-// A card's status bar runs down its left edge, inside the border; the content starts past it.
-const CARD_STATUS_BAR_X = 5;
-const CARD_PADDING_LEFT = 12;
 
 function countPill(count, t, tint = null) {
   return div().h(16).min_w(16).px(5).flex_none().rounded_full().flex().items_center().justify_center()
     .text_size(10).font_semibold().bg(tint ? tint + "26" : t.hover).text_color(tint ?? t.muted).child(String(count));
-}
-
-// "● Needs you 2": a status section's dot, its label, its count (tinted when urgent).
-function sectionTitle(label, t, { count = null, tint = null, urgent = false } = {}) {
-  return h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(7).items_center()
-    .when(Boolean(tint), (el) => el.child(div().size(6).flex_none().rounded_full().bg(tint)))
-    .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(label))
-    .when(count !== null, (el) => el.child(countPill(count, t, urgent ? tint : null)));
 }
 
 const iconButton = (id, icon, tooltip, t) => h_flex().id(id).size(ICON_BUTTON).flex_none().items_center().justify_center().rounded(6)
@@ -136,26 +117,11 @@ const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 
-// A session's ticket: its branch as gh-issues names it (issue-42-...), else its tab (#42), else its title (... #42).
-const ISSUE_BRANCH = /^issue-(\d+)(?:-|$)/;
-const ISSUE_TAB = /^#(\d+)$/;
-const ISSUE_IN_TITLE = /#(\d+)\b/;
-function issueNumber(branch, tabName, sessionName) {
-  const match = ISSUE_BRANCH.exec(branch ?? "") ?? ISSUE_TAB.exec(tabName ?? "") ?? ISSUE_IN_TITLE.exec(sessionName ?? "");
-  return match ? Number(match[1]) : null;
-}
-const SESSION_GIT_TTL = 60000;
-// Sessions shown as cards above the spaces: those that need you, then those at work.
-const CARDED_STATUSES = ["blocked", "working"];
-// Sessions at rest stay carded this long after their last change.
-const RESTING_STATUSES = ["done", "idle"];
-const RESTING_CARD_TTL = 86400000;
 // The spaces benni-routines runs its routines in, one per machine (shared("benni.machines.routines"), app ids):
 // last among their machine's spaces, left out of the list (their sessions sit under their routine, in the
-// Routines group) except in the rail, and kept out of "En cours" and "Au repos" (a blocked routine still needs you).
+// Routines group) except in the rail.
 const routinesSpaceIds = () => new Set(Object.values(shared("benni.machines.routines") ?? {}).map((store) => store?.spaceId).filter(Boolean));
 const isRoutinesSpace = (spaceId) => routinesSpaceIds().has(spaceId);
-const isRoutineSession = (a) => Boolean(a.space) && isRoutinesSpace(a.space);
 const listedSpaces = () => spaces().filter((s) => !isRoutinesSpace(s.id));
 // Each machine's routines (shared("benni.machines.routines")) and their next runs (shared("benni.routines.next"),
 // epoch ms, both written by benni-routines), listed above the machine's workspace tabs.
@@ -186,63 +152,6 @@ function nextRunText(time, now = Date.now()) {
   if (dayDiff < 7) return `${DAY_NAMES[date.getDay()]} ${clock}`;
   return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]}`;
 }
-// gh (and git pushing through gh's credentials) answers as the folder's account only through its mise env (GH_TOKEN).
-const WITH_FOLDER_ENV = 'command -v mise >/dev/null 2>&1 && exec mise exec -- "$@"; exec "$@"';
-
-async function runWithFolderEnv(argv, cwd, on, timeout = 60000) {
-  const r = await exec("sh", ["-c", WITH_FOLDER_ENV, "sh", ...argv], { cwd, on, timeout });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `${argv[0]} a échoué`);
-  return r.stdout;
-}
-
-async function runGit(args, cwd, on) {
-  const r = await exec("git", args, { cwd, on, timeout: 60000 });
-  return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr || r.stdout || "").trim().split("\n").pop() };
-}
-
-// A carded session's pull request, from the issue branch to the merge: shown on its card, with
-// the next step as a button (open the PR, hand the failing CI to the agent, clean up once merged).
-const PR_TTL = 30000;
-const PR_TTL_IN_BACKGROUND = 120000;
-const TRUNK_BRANCHES = new Set(["main", "master", "(detached)"]);
-// On these, work goes straight to the remote: commit and push instead of a PR.
-const PUSHED_DIRECTLY_BRANCHES = new Set(["main", "master"]);
-// A step's state lives with the PR on a branch of its own, else with the session's folder.
-const stepKey = (session) => session.prKey ?? session.key;
-const CI_LOG_LINES_PER_RUN = 80;
-const CLEAN_CONFIRM_MS = 4000;
-// hc send pauses about a second before pasting; longer means it holds for a draft typed in the session.
-const DRAFT_HOLD_HINT_MS = 2000;
-// pr.notified is written when its keys change, and at least this often while problems stay seen.
-const NOTIFIED_SAVE_INTERVAL = 6 * 3600000;
-const SPACE_CLOSE_WAIT = 10000;
-const ICONS = "mods/gh-issues/icons";
-
-const failedChecksOf = (pr) => (pr?.checks ?? []).filter((check) => check.outcome === "failure");
-const checksOutcome = (pr) => checksSummary(pr?.checks ?? []);
-
-function pullRequestLook(pr, t) {
-  if (pr.state === "MERGED") return { icon: `${ICONS}/pr-merged.svg`, color: t.ansi5, label: "fusionnée" };
-  if (pr.state === "CLOSED") return { icon: `${ICONS}/pr-closed.svg`, color: t.ansi1, label: "fermée" };
-  if (pr.isDraft) return { icon: `${ICONS}/pr-draft.svg`, color: t.dim, label: "brouillon" };
-  return { icon: `${ICONS}/pr-open.svg`, color: t.ansi2, label: "ouverte" };
-}
-
-const CHECKS_LOOK = {
-  success: { glyph: "✓", label: "CI ok", tone: "ansi2" },
-  failure: { glyph: "✗", label: "CI en échec", tone: "ansi1" },
-  pending: { glyph: "●", label: "CI en cours", tone: "working" },
-};
-
-const isInside = (folder, root) => Boolean(folder) && (folder === root || folder.startsWith(`${root}/`));
-// The app's own opener on macOS and Windows; under Linux it may run inside WSL, where
-// xdg-open has nothing to hand the URL to, so Windows' browser gets it instead.
-const OPEN_ON_LINUX = 'if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then command -v wslview >/dev/null 2>&1 && exec wslview "$1"; exec explorer.exe "$1"; fi; exec xdg-open "$1"';
-const openUrl = (url, cx) => {
-  if (!url) return;
-  if (window()?.platform === "linux") exec("sh", ["-c", OPEN_ON_LINUX, "sh", url]);
-  else cx.open_url(url);
-};
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -305,17 +214,6 @@ function elapsed(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// The agent's own report when it gives one (its shape isn't documented: text, or an object holding it).
-function reportText(report) {
-  if (!report) return "";
-  if (typeof report === "string") return report;
-  return report.message ?? report.detail ?? report.text ?? report.summary ?? "";
-}
-
-function blockedReason(a, report) {
-  return sessionTitle(reportText(report)) || a.sessionName;
-}
-
 // A Claude session started in a folder holding bot.json shows a bot instead of Claude's mark.
 const BOT_MARKER = "bot.json";
 const BOT_ICON = "mods/benni-spaces/bot.svg";
@@ -368,15 +266,6 @@ export default class Spaces extends View {
     this.watching = new Map(); // local repos' pending folder watches
     this.bots = {}; // where() of a Claude session -> its folder holds bot.json
     this.botChecked = {}; // where() -> when bot.json was last looked for
-    this.issues = {}; // where() + "#" + number -> { title, url, tracker }, or null when the tracker couldn't say
-    this.forges = {}; // [machine, main checkout] -> its tracker (GitHub or Azure DevOps), as a promise
-    this.sessionGit = {}; // [machine, folder] of a working session -> { name, branch, linked, at }
-    this.pullRequests = {}; // pullRequestKey() -> { pr: the branch's PR or null, tracker, at, loading }
-    this.lifecycle = {}; // pullRequestKey() -> { busy: the running step's label, error, sentForHead, confirmCleanUntil, handed }
-    // localStorage pr.notified: { "<pullRequestKey>|<problem key>": last seen } of the PR problems already announced.
-    try { this.notifiedProblems = JSON.parse(localStorage.getItem("pr.notified") ?? "{}"); } catch { this.notifiedProblems = {}; }
-    if (!this.notifiedProblems || typeof this.notifiedProblems !== "object" || Array.isArray(this.notifiedProblems)) this.notifiedProblems = {};
-    this.notifiedProblemsSavedAt = 0;
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
@@ -467,7 +356,6 @@ export default class Spaces extends View {
     const due = this.due(now, sp, ps);
     if (due.size) this.refreshGit(due, cx);
     this.lookForBots(now, sp, ps, cx);
-    this.lookAtCardedSessions(now, sp, ps, cx);
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now)) cx.notify();
   }
 
@@ -917,290 +805,6 @@ export default class Spaces extends View {
       .child(this.agentStatus(t, a.status));
   }
 
-  // Where a session runs: its pane's folder and branch, the git read there, its ticket.
-  sessionPlace(a, sp, ps) {
-    const pane = ps.find((p) => p.pane === a.pane);
-    const machine = sp.find((s) => s.id === a.space)?.machine ?? null;
-    const cwd = pane?.cwd ?? null;
-    const key = cwd ? JSON.stringify([machine, cwd]) : null;
-    const g = key ? this.sessionGit[key] ?? this.git[key] ?? null : null;
-    const branch = g?.branch ?? pane?.branch ?? null;
-    const issue = issueNumber(branch, a.tab_name, sessionName(a));
-    return { machine, cwd, key, g, branch, issue, issueKey: key && issue ? `${key}#${issue}` : null, prKey: this.pullRequestKey(machine, key) };
-  }
-
-  // A carded session's own folder (often a worktree its space doesn't point at): its git, then its ticket.
-  lookAtCardedSessions(now, sp, ps, cx) {
-    const carded = agents().filter((a) => a.status === "blocked" || ((CARDED_STATUSES.includes(a.status) || this.restedRecently(a, now)) && !isRoutineSession(a)));
-    const keys = new Set();
-    const prKeys = new Set();
-    for (const a of carded) {
-      const { machine, cwd, key, issue, issueKey } = this.sessionPlace(a, sp, ps);
-      if (!key) continue;
-      keys.add(key);
-      // Also as soon as the agent changed status: a turn that ends may have committed or pushed.
-      const lastLook = this.sessionGit[key]?.at ?? 0;
-      if (now - lastLook > SESSION_GIT_TTL || (this.changed[a.address]?.at ?? 0) > lastLook) {
-        this.sessionGit[key] = { ...this.sessionGit[key], at: now };
-        cx.spawn(async (cx) => {
-          const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD"], { cwd, on: machine });
-          if (r.code !== 0) return;
-          const [top, common, branch] = r.stdout.trim().split("\n");
-          const name = common.endsWith("/.git") ? base(common.slice(0, -5)) : base(common).replace(/\.git$/, "");
-          const main = common.endsWith("/.git") ? common.slice(0, -5) : top;
-          const unmerged = await exec("git", ["rev-list", "--count", "origin/HEAD..HEAD"], { cwd, on: machine });
-          const commitsAhead = unmerged.code === 0 ? Number(unmerged.stdout.trim()) : 0;
-          const local = PUSHED_DIRECTLY_BRANCHES.has(branch) ? await this.readLocalWork(cwd, machine) : { uncommitted: 0, unpushed: 0 };
-          this.sessionGit[key] = { name, main, top, branch: branch === "HEAD" ? "(detached)" : branch, linked: common !== `${top}/.git`, commitsAhead, ...local, at: Date.now() };
-          cx.notify();
-        });
-      }
-      const prKey = this.pullRequestKey(machine, key);
-      if (prKey) {
-        prKeys.add(prKey);
-        this.lookAtPullRequest(prKey, a, now, cx);
-      }
-      // From the main checkout: a worktree elsewhere (~/.orca, ~/.herdr) misses the folder's mise env, so gh would ask as another account.
-      const main = this.sessionGit[key]?.main;
-      if (!issueKey || !main || issueKey in this.issues) continue;
-      this.issues[issueKey] = null;
-      cx.spawn(async (cx) => {
-        try {
-          const forge = await this.forgeFor(machine, main);
-          this.issues[issueKey] = { ...await forge.readIssue(issue), tracker: forge.name };
-        } catch {}
-        cx.notify();
-      });
-    }
-    for (const k of Object.keys(this.sessionGit)) if (!keys.has(k)) delete this.sessionGit[k];
-    for (const k of Object.keys(this.pullRequests)) if (!prKeys.has(k)) delete this.pullRequests[k];
-  }
-
-  // A failed detection is not kept: the next look tries again.
-  forgeFor(machine, main) {
-    const key = JSON.stringify([machine, main]);
-    if (!this.forges[key]) this.forges[key] = forgeOf(main, machine).catch((error) => { delete this.forges[key]; throw error; });
-    return this.forges[key];
-  }
-
-  // [machine, main checkout, branch] of a session on a branch of its own, once its git is read.
-  pullRequestKey(machine, sessionKey) {
-    const sg = sessionKey ? this.sessionGit[sessionKey] : null;
-    if (!sg?.main || !sg.branch || TRUNK_BRANCHES.has(sg.branch)) return null;
-    return JSON.stringify([machine, sg.main, sg.branch]);
-  }
-
-  lookAtPullRequest(prKey, a, now, cx) {
-    const known = this.pullRequests[prKey];
-    const ttl = window().active ? PR_TTL : PR_TTL_IN_BACKGROUND;
-    if (known?.loading || now - (known?.at ?? 0) < ttl) return;
-    this.pullRequests[prKey] = { ...known, loading: true };
-    cx.spawn(async (cx) => this.readPullRequest(prKey, a, cx));
-  }
-
-  async readPullRequest(prKey, a, cx) {
-    const [machine, main, branch] = JSON.parse(prKey);
-    const before = this.pullRequests[prKey];
-    try {
-      const forge = await this.forgeFor(machine, main);
-      const found = await forge.readPullRequest(branch);
-      const pr = found ? { ...found, tracker: forge.name } : null;
-      this.pullRequests[prKey] = { ...before, pr, tracker: forge.name, answered: true, at: Date.now(), loading: false };
-      if (before?.at && a) this.announcePullRequestChange(prKey, before.pr, pr, a);
-      if (pr && this.lifecycle[prKey]?.handed) this.lifecycle[prKey].handed = forgetSolved(prKey, pr, this.lifecycle[prKey].handed);
-      if (pr && a) this.announceProblems(prKey, pr, a);
-    } catch {
-      this.pullRequests[prKey] = { ...before, at: Date.now(), loading: false };
-    }
-    cx.notify();
-  }
-
-  // Only a change seen while running: a CI that just failed, a PR that just merged.
-  announcePullRequestChange(prKey, was, pr, a) {
-    if (!pr) return;
-    const focus = { name: "pane.focus", args: { pane: a.pane } };
-    if (pr.state === "MERGED" && was?.state !== "MERGED") {
-      notify({ title: `PR #${pr.number} fusionnée`, body: `${pr.title}\n« Nettoyer » sur la carte de ${a.space_name} retire son worktree et sa branche.`, level: "success", action: focus });
-    } else if (pr.state === "OPEN" && checksOutcome(pr) === "failure" && checksOutcome(was) !== "failure") {
-      // The card offers « Confier à l'agent » only while a problem was not handed to the agent yet.
-      const button = unhandedProblems(prKey, pr, this.lifecycle[prKey]?.handed ?? {}).length ? "Confier à l'agent" : "Corriger la CI";
-      notify({ title: `CI en échec sur #${pr.number}`, body: `${pr.title}\n« ${button} » sur la carte l'envoie à l'agent.`, level: "error", action: focus });
-    }
-  }
-
-  // A conflict or a review thread seen for the first time, even at the first read after a restart: once each.
-  // Without an agent to focus (a read right after opening the PR), nothing is marked, so the next read tells it.
-  announceProblems(prKey, pr, a) {
-    const now = Date.now();
-    const { fresh, notified } = toAnnounce(prKey, pr, this.notifiedProblems, now);
-    const keysChanged = Object.keys(notified).join("\n") !== Object.keys(this.notifiedProblems).join("\n");
-    this.notifiedProblems = notified;
-    if (keysChanged || now - this.notifiedProblemsSavedAt > NOTIFIED_SAVE_INTERVAL) {
-      localStorage.setItem("pr.notified", JSON.stringify(notified));
-      this.notifiedProblemsSavedAt = now;
-    }
-    const focus = { name: "pane.focus", args: { pane: a.pane } };
-    for (const toast of notificationsOf(pr, fresh)) notify({ ...toast, action: focus });
-  }
-
-  setLifecycle(prKey, change, cx) {
-    this.lifecycle[prKey] = { ...this.lifecycle[prKey], ...change };
-    cx.notify();
-  }
-
-  runLifecycleStep(prKey, busyLabel, step, cx) {
-    if (this.lifecycle[prKey]?.busy) return;
-    this.setLifecycle(prKey, { busy: busyLabel, error: null }, cx);
-    cx.spawn(async (cx) => {
-      try { await step(cx); }
-      catch (error) { this.setLifecycle(prKey, { error: String(error?.message ?? error) }, cx); }
-      finally { this.setLifecycle(prKey, { busy: null }, cx); }
-    });
-  }
-
-  // Files changed and commits not on the upstream, for a session on main or master.
-  async readLocalWork(cwd, machine) {
-    const [status, upstream] = await both(
-      exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on: machine }),
-      exec("git", ["rev-list", "--count", "@{upstream}..HEAD"], { cwd, on: machine }),
-    );
-    return {
-      uncommitted: status.code === 0 ? status.stdout.split("\n").filter(Boolean).length : 0,
-      unpushed: upstream.code === 0 ? Number(upstream.stdout.trim()) : 0,
-    };
-  }
-
-  // Types the message into the agent's prompt; the card says so when hc send waits for the person's draft.
-  async sendToAgent(key, a, message, cx) {
-    let delivered = false;
-    cx.timer.after(DRAFT_HOLD_HINT_MS, (cx) => {
-      if (!delivered) this.setLifecycle(key, { busy: "En attente de ton brouillon…" }, cx);
-    });
-    try {
-      const r = await hc(["send", a.address, message]);
-      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "envoi à l'agent impossible");
-    } finally {
-      delivered = true;
-    }
-  }
-
-  // The agent knows what it changed, so it writes the commit message; the card waits for its next git read.
-  askCommitAndPush(a, session, branch, cx) {
-    this.runLifecycleStep(stepKey(session), "Envoi…", async (cx) => {
-      const message = `Commite tous les changements en cours (des commits cohérents, avec des messages clairs), puis pousse sur ${branch}.`;
-      await this.sendToAgent(stepKey(session), a, message, cx);
-      this.setLifecycle(stepKey(session), { commitAskedAt: Date.now() }, cx);
-    }, cx);
-  }
-
-  pushTrunk(session, cx) {
-    this.runLifecycleStep(stepKey(session), "Push…", async (cx) => {
-      await runWithFolderEnv(["git", "push"], session.cwd, session.machine);
-      this.sessionGit[session.key] = { ...this.sessionGit[session.key], unpushed: 0, at: 0 };
-      cx.notify();
-    }, cx);
-  }
-
-  // Pushes the branch and opens its PR: the ticket's title (else the last commit's), linked to the ticket, the commits.
-  openPullRequest(prKey, session, ticket, cx) {
-    const [machine, main, branch] = JSON.parse(prKey);
-    this.runLifecycleStep(prKey, "Ouverture…", async (cx) => {
-      await runWithFolderEnv(["git", "push", "-u", "origin", branch], main, machine);
-      const lastSubject = (await runGit(["log", "-1", "--format=%s", branch], main, machine)).out;
-      const commits = (await runGit(["log", "--reverse", "--format=- %s", `origin/HEAD..${branch}`], main, machine)).out;
-      const title = ticket?.title || lastSubject || branch;
-      const forge = await this.forgeFor(machine, main);
-      await forge.createPullRequest({ branch, title, issueNumber: session.issue, commits });
-      await this.readPullRequest(prKey, null, cx);
-    }, cx);
-  }
-
-  // Hands the failing jobs' logs to the agent, as if typed in its prompt.
-  sendFailingCi(prKey, a, pr, cx) {
-    const [machine, main] = JSON.parse(prKey);
-    this.runLifecycleStep(prKey, "Lecture des logs…", async (cx) => {
-      const failed = failedChecksOf(pr);
-      const forge = await this.forgeFor(machine, main);
-      const logs = await forge.readFailedCheckLogs(failed, CI_LOG_LINES_PER_RUN).catch(() => []);
-      const checkList = failed.map((c) => `- ${c.name}${c.url ? ` : ${c.url}` : ""}`).join("\n");
-      const message = [
-        `La CI de la PR #${pr.number} échoue. Trouve la cause, corrige, commite et pousse sur cette branche.`,
-        `Checks en échec :\n${checkList}`,
-        logs.length ? `Fin des logs des jobs en échec :\n\`\`\`\n${logs.join("\n\n")}\n\`\`\`` : null,
-      ].filter(Boolean).join("\n\n");
-      await this.sendToAgent(prKey, a, message, cx);
-      this.setLifecycle(prKey, { sentForHead: pr.headRefOid }, cx);
-    }, cx);
-  }
-
-  // One message for everything that blocks the PR: conflict, review threads, and the failing CI with its logs.
-  confierProblems(prKey, a, pr, cx) {
-    const [machine, main] = JSON.parse(prKey);
-    this.runLifecycleStep(prKey, "Envoi…", async (cx) => {
-      const failed = pr.state === "OPEN" && checksOutcome(pr) === "failure" ? failedChecksOf(pr) : [];
-      let ci = null;
-      if (failed.length) {
-        const forge = await this.forgeFor(machine, main);
-        ci = { failedChecks: failed, logs: await forge.readFailedCheckLogs(failed, CI_LOG_LINES_PER_RUN).catch(() => []) };
-      }
-      await this.sendToAgent(prKey, a, confierMessage(pr, problemsOf(pr), ci), cx);
-      const handed = handOver(prKey, pr, this.lifecycle[prKey]?.handed ?? {}, Date.now());
-      this.setLifecycle(prKey, ci ? { handed, sentForHead: pr.headRefOid } : { handed }, cx);
-    }, cx);
-  }
-
-  // Once merged: closes the spaces on the worktree, removes it, then deletes the local branch.
-  // Refuses a worktree with uncommitted changes; keeps a branch holding commits the PR didn't merge.
-  cleanUpMerged(prKey, session, pr, cx) {
-    const [machine, main, branch] = JSON.parse(prKey);
-    const top = this.sessionGit[session.key]?.top;
-    if (!top || top === main) return;
-    this.runLifecycleStep(prKey, "Nettoyage…", async (cx) => {
-      const status = await runGit(["--no-optional-locks", "status", "--porcelain"], top, machine);
-      if (!status.ok) throw new Error(status.err || "git status a échoué");
-      if (status.out) throw new Error("modifications non commitées dans le worktree : nettoyage annulé");
-      const ps = panes();
-      const closing = spaces().filter((s) => (s.machine ?? null) === machine && (isInside(s.folder, top) || isInside(place(s, ps), top)));
-      const closingTerminals = new Set(closing.flatMap((s) => {
-        const tabs = new Set((s.tabs ?? []).map((tab) => tab.id));
-        return ps.filter((p) => p.terminal && tabs.has(p.tab)).map((p) => p.terminal);
-      }));
-      for (const s of closing) run("space.close", { id: s.id, confirmed: true });
-      // The card goes with the space: from here on, failures can only be told in a notification.
-      try {
-        const deadline = Date.now() + SPACE_CLOSE_WAIT;
-        while (terminals().some((k) => k.state === "live" && closingTerminals.has(k.address))) {
-          if (Date.now() >= deadline) throw new Error("les terminaux du space ne se sont pas arrêtés");
-          await cx.sleep(50);
-        }
-        const removed = await runGit(["worktree", "remove", top], main, machine);
-        if (!removed.ok) throw new Error(removed.err || "git worktree remove a échoué");
-        const head = (await runGit(["rev-parse", `refs/heads/${branch}`], main, machine)).out;
-        const deleted = await runGit(["branch", head === pr.headRefOid ? "-D" : "-d", branch], main, machine);
-        notify(deleted.ok
-          ? { title: `#${pr.number} nettoyée`, body: `Worktree et branche ${branch} supprimés.`, level: "success" }
-          : { title: `#${pr.number} : worktree supprimé, branche gardée`, body: `${branch} a des commits absents de la PR (${deleted.err}).`, level: "warning" });
-      } catch (error) {
-        notify({ title: `#${pr.number} : nettoyage interrompu`, body: String(error?.message ?? error), level: "error" });
-      }
-      delete this.pullRequests[prKey];
-    }, cx);
-  }
-
-  restedRecently(a, now) {
-    return RESTING_STATUSES.includes(a.status) && now - (this.changed[a.address]?.at ?? 0) < RESTING_CARD_TTL;
-  }
-
-  agentsWithStatus(...statuses) {
-    const tabs = new Map(spaces().flatMap((s) => s.tabs ?? []).map((tab) => [tab.id, tab]));
-    const reports = new Map(terminals().map((k) => [k.address, k.report]));
-    const since = (a) => this.changed[a.address]?.at ?? 0;
-    return agents()
-      .filter((a) => statuses.includes(a.status))
-      .map((a) => ({ ...a, sessionName: sessionName(a, tabs.get(a.tab)), report: reports.get(a.address) }))
-      .sort((x, y) => since(y) - since(x));
-  }
-
   // A space's letter on its color, or only a dot of its color when Settings › Look › Marque des spaces says so.
   spaceMark(spaceId, name, size) {
     if (isRoutinesSpace(spaceId)) return routinesMark(size, theme());
@@ -1211,212 +815,6 @@ export default class Spaces extends View {
     }
     return h_flex().size(size).flex_none().rounded(5).bg(fill).items_center().justify_center()
       .text_size(size * 0.58).font_bold().text_color("#ffffff").child([...(name ?? "")][0]?.toUpperCase() ?? "?");
-  }
-
-  // A session above the spaces, tinted by its status: what it is, why it waits (blocked), its ticket, where it runs.
-  sessionCard(a, place, t) {
-    const since = this.changed[a.address]?.at;
-    const tint = tone(t, a.status);
-    const { g, branch, issue, issueKey } = place;
-    const ticket = issueKey ? this.issues[issueKey] : null;
-    const repo = g?.name ?? (place.cwd ? base(place.cwd) : null);
-    const shownBranch = branch && branch !== "main" && branch !== "master" ? branch : null;
-    const detailIndent = 16 + SESSION_GAP;
-    const reason = a.status === "blocked" ? blockedReason(a, a.report) : null;
-    const pr = place.prKey ? this.pullRequests[place.prKey]?.pr ?? null : null;
-    const lifecycle = place.key ? this.lifecycle[stepKey(place)] : null;
-    const nextStep = this.nextStepButton(a, place, pr, ticket, t, detailIndent);
-    const problemsShown = problemLine(pr, problemsOf(pr));
-    const urgent = a.status === "blocked";
-    return v_flex()
-      .id(`card-${a.address}`)
-      .relative()
-      .flex_none()
-      .pl(CARD_PADDING_LEFT)
-      .pr(10)
-      .py(8)
-      .gap(4)
-      .rounded(CARD_RADIUS)
-      .border_1()
-      .border_color(a.focused ? tint + "80" : urgent ? tint + "40" : t.border)
-      .bg(urgent ? tint + "10" : t.surface)
-      .when(a.focused, (el) => el.shadow_sm())
-      .cursor_pointer()
-      .hover((s) => s.border_color(a.focused ? tint + "80" : tint + "55"))
-      .on_click(() => showPane(a.pane))
-      .child(div().absolute().left(CARD_STATUS_BAR_X).top(9).bottom(9).w(2).rounded_full().bg(tint + (a.focused || urgent ? "" : "aa")))
-      .child(h_flex().gap(SESSION_GAP).items_center()
-        .child(this.spaceMark(a.space, a.space_name, 16))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(a.sessionName))
-        .when(Boolean(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(Date.now() - since))))
-        .child(this.agentStatus(t, a.status)))
-      .when(Boolean(reason) && reason !== a.sessionName, (el) => el.child(div().pl(detailIndent).truncate().text_size(11.5).text_color(tint).child(reason)))
-      .when(Boolean(issue), (el) => el.child(h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
-        .child(svg("mods/gh-issues/icons/issue.svg").size(12).flex_none().text_color(t.ansi2))
-        .child(div().id(`card-issue-${a.address}`).flex_none().font_semibold().text_color(t.ansi2).child(`#${issue}`)
-          .when(Boolean(ticket?.url), (link) => link.cursor_pointer().hover((s) => s.underline()).tooltip(`Ouvrir le ticket sur ${ticket.tracker ?? "GitHub"}`)
-            .on_click((_e, cx) => { cx.stop_propagation(); openUrl(ticket.url, cx); })))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(ticket?.title ?? ""))))
-      .when(Boolean(pr), (el) => el.child(this.pullRequestLine(a, pr, t, detailIndent)))
-      .when(Boolean(problemsShown), (el) => el.child(this.problemLine(a, pr, problemsShown, t, detailIndent)))
-      .when(Boolean(problemsShown) && a.status === "working" && unhandedProblems(place.prKey, pr, lifecycle?.handed ?? {}).length > 0,
-        (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.dim).child("À confier quand l'agent aura fini.")))
-      .when(Boolean(nextStep), (el) => el.child(nextStep))
-      .when(Boolean(lifecycle?.error), (el) => el.child(div().pl(detailIndent).text_size(11).text_color(t.ansi1).child(lifecycle.error)))
-      .child(h_flex().pl(detailIndent).gap(5).items_center().text_size(11).text_color(t.dim)
-        .child(svg(`mods/workspace-chrome/${g || branch ? "git-branch" : "folder"}.svg`).size(12).flex_none())
-        .child(div().flex_initial().min_w(0).truncate().child([a.space_name !== repo ? a.space_name : null, repo].filter(Boolean).join(" · ") || "?"))
-        .when(Boolean(shownBranch) && shownBranch !== a.space_name, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(shownBranch)))
-        .when(!shownBranch || shownBranch === a.space_name, (el) => el.child(div().flex_1()))
-        .when(Boolean(g?.linked), (el) => el.child(div().flex_none().px(4).h(14).rounded(3).border_1().border_color(t.dim + "66").text_size(10).text_color(t.muted).flex().items_center().child("worktree"))));
-  }
-
-  // "#12 ✗ ouverte · CI en échec": a click on the number opens the PR.
-  pullRequestLine(a, pr, t, detailIndent) {
-    const look = pullRequestLook(pr, t);
-    const checks = pr.state === "OPEN" ? CHECKS_LOOK[checksOutcome(pr)] : null;
-    return h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
-      .child(svg(look.icon).size(12).flex_none().text_color(look.color))
-      .child(div().id(`card-pr-${a.address}`).flex_none().font_semibold().text_color(look.color).child(`#${pr.number}`)
-        .cursor_pointer().hover((s) => s.underline()).tooltip(`Ouvrir la PR sur ${pr.tracker ?? "GitHub"}`)
-        .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); }))
-      .when(Boolean(checks), (el) => el.child(checks === CHECKS_LOOK.pending
-        ? div().flex_none().text_color(t.working).frames(["◐", "◓", "◑", "◒"], 160)
-        : div().flex_none().text_color(t[checks.tone]).child(checks.glyph)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([look.label, checks?.label].filter(Boolean).join(" · ")));
-  }
-
-  // "⚠ conflit avec main · 3 commentaires": a click on the comments opens the PR.
-  problemLine(a, pr, line, t, detailIndent) {
-    return h_flex().pl(detailIndent).gap(5).items_center().text_size(11.5)
-      .child(div().flex_none().text_size(12).text_color(t[line.tone]).child("⚠"))
-      .when(Boolean(line.conflict), (el) => el.child(div().flex_initial().min_w(0).truncate().text_color(t.ansi1).child(line.conflict)))
-      .when(Boolean(line.conflict && line.comments), (el) => el.child(div().flex_none().text_color(t.dim).child("·")))
-      .when(Boolean(line.comments), (el) => el.child(div().id(`card-pr-comments-${a.address}`).flex_none().text_color(t.ansi3)
-        .cursor_pointer().hover((s) => s.underline()).tooltip(`Commentaires non traités sur la PR #${pr.number}`)
-        .on_click((_e, cx) => { cx.stop_propagation(); openUrl(pr.url, cx); })
-        .child(line.comments)));
-  }
-
-  // What comes next for a session at rest: open its PR, hand it the failing CI, or clean up once merged.
-  nextStepButton(a, session, pr, ticket, t, detailIndent) {
-    if (!RESTING_STATUSES.includes(a.status)) return null;
-    const { prKey } = session;
-    const lifecycle = this.lifecycle[stepKey(session)] ?? {};
-    const button = (id, label, tint, tooltip, onPress) => h_flex().pl(detailIndent).child(
-      div().id(`card-step-${id}-${a.address}`).h(20).px(8).flex().flex_none().items_center().rounded(5)
-        .text_size(11).font_medium().border_1().border_color(tint + "55").bg(tint + "1a").text_color(tint)
-        .when(!lifecycle.busy, (el) => el.cursor_pointer().hover((s) => s.bg(tint + "33")))
-        .tooltip(tooltip)
-        .on_click((_e, cx) => { cx.stop_propagation(); if (!lifecycle.busy) onPress(cx); })
-        .child(lifecycle.busy ?? label));
-    const sg = this.sessionGit[session.key];
-    if (sg && PUSHED_DIRECTLY_BRANCHES.has(sg.branch)) {
-      if (sg.uncommitted > 0) {
-        if ((lifecycle.commitAskedAt ?? 0) > sg.at) return h_flex().pl(detailIndent).text_size(11).text_color(t.dim).child("Commit et push demandés à l'agent");
-        return button("commit-push", `Commit & push (${sg.uncommitted})`, t.accent,
-          `Demande à l'agent de commiter ses ${sg.uncommitted} fichier${sg.uncommitted > 1 ? "s" : ""} modifié${sg.uncommitted > 1 ? "s" : ""} puis de pousser sur ${sg.branch}`,
-          (cx) => this.askCommitAndPush(a, session, sg.branch, cx));
-      }
-      if (sg.unpushed > 0) {
-        return button("push", `Push ↑${sg.unpushed}`, t.accent, `git push de ${sg.branch} vers son upstream`,
-          (cx) => this.pushTrunk(session, cx));
-      }
-      return null;
-    }
-    const known = prKey ? this.pullRequests[prKey] : null;
-    if (!known?.answered) return null;
-    if (!pr && sg?.commitsAhead > 0) {
-      return button("open-pr", "Ouvrir la PR", t.accent, `Pousse ${sg.branch} et ouvre sa PR${!session.issue ? "" : known.tracker === "Azure DevOps" ? `, liée au work item #${session.issue}` : ` (Closes #${session.issue})`}`,
-        (cx) => this.openPullRequest(prKey, session, ticket, cx));
-    }
-    const problems = problemsOf(pr);
-    const ciToHand = pr?.state === "OPEN" && checksOutcome(pr) === "failure" && lifecycle.sentForHead !== pr.headRefOid;
-    if (problems.length) {
-      if (unhandedProblems(prKey, pr, lifecycle.handed ?? {}).length > 0) {
-        const tint = ciToHand || problems.some((p) => p.kind === "conflict") ? t.ansi1 : t.ansi3;
-        return button("confier", "Confier à l'agent", tint, `Écrit dans la session de l'agent ce qui bloque la PR #${pr.number}${ciToHand ? ", CI comprise" : ""}`,
-          (cx) => this.confierProblems(prKey, a, pr, cx));
-      }
-      if (!ciToHand) return h_flex().pl(detailIndent).text_size(11).text_color(t.dim).child(handedLabel(problems));
-    }
-    if (pr?.state === "OPEN" && checksOutcome(pr) === "failure") {
-      if (lifecycle.sentForHead === pr.headRefOid) return h_flex().pl(detailIndent).text_size(11).text_color(t.dim).child("Logs de CI envoyés à l'agent");
-      return button("fix-ci", "Corriger la CI", t.ansi1, "Envoie les checks en échec et la fin de leurs logs à l'agent",
-        (cx) => this.sendFailingCi(prKey, a, pr, cx));
-    }
-    if (pr?.state === "MERGED" && sg?.linked) {
-      const confirming = (lifecycle.confirmCleanUntil ?? 0) > Date.now();
-      return button("clean", confirming ? "Confirmer le nettoyage" : "Nettoyer", t.ansi5,
-        "Ferme le space, supprime le worktree et la branche locale",
-        (cx) => {
-          if ((this.lifecycle[prKey]?.confirmCleanUntil ?? 0) <= Date.now()) {
-            this.setLifecycle(prKey, { confirmCleanUntil: Date.now() + CLEAN_CONFIRM_MS }, cx);
-            cx.timer.after(CLEAN_CONFIRM_MS, (cx) => cx.notify());
-            return;
-          }
-          this.setLifecycle(prKey, { confirmCleanUntil: 0 }, cx);
-          this.cleanUpMerged(prKey, session, pr, cx);
-        });
-    }
-    return null;
-  }
-
-  // On the rail a card shrinks to its space's avatar with the status mark on its corner; the tooltip says the rest.
-  railSessionCell(a, section, t) {
-    const since = this.changed[a.address]?.at;
-    const tint = tone(t, a.status);
-    const label = [section, a.sessionName, a.space_name, since ? elapsed(Date.now() - since) : null].filter(Boolean).join(" · ");
-    return railCell(div()
-      .id(`rail-card-${a.address}`)
-      .relative()
-      .size(RAIL_SESSION_CELL)
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(8)
-      .bg(tint + (a.focused ? "26" : "0d"))
-      .cursor_pointer()
-      .hover((s) => s.bg(tint + "1c"))
-      .tooltip(label)
-      .on_click(() => showPane(a.pane))
-      .child(this.spaceMark(a.space, a.space_name, RAIL_SESSION_AVATAR))
-      .child(div().absolute().right(0).bottom(0).rounded(5).bg(t.chrome).p(1).child(this.agentStatus(t, a.status))));
-  }
-
-  // Every carded session, most urgent first, as rail cells above the space numbers.
-  railSessions(sections, t) {
-    const cells = sections.flatMap(([section, list]) => list.map((a) => this.railSessionCell(a, section, t)));
-    if (cells.length === 0) return null;
-    return v_flex().flex_none().max_h(this.sessionCardsMaxHeight()).pt(6)
-      .child(v_flex().id("rail-sessions").flex_1().min_h(0).gap(6).items_center().overflow_y_scrollbar().children(cells))
-      .child(div().flex_none().mx(10).mt(8).h(1).bg(t.border));
-  }
-
-  // A list of session cards above the spaces, under its title and count.
-  cardSection(label, tint, list, t, { urgent = false } = {}) {
-    const sp = spaces(), ps = panes();
-    return v_flex().flex_none().pb(8)
-      .child(sectionTitle(label, t, { count: list.length, tint, urgent }))
-      .child(v_flex().px(8).gap(6).children(list.map((a) => this.sessionCard(a, this.sessionPlace(a, sp, ps), t))));
-  }
-
-  // Needs you, En cours and Au repos in one list that scrolls once it reaches its share of the sidebar.
-  sessionCards(blocked, working, resting, t) {
-    const sections = [
-      blocked.length > 0 && this.cardSection("Needs you", t.blocked, blocked, t, { urgent: true }),
-      working.length > 0 && this.cardSection("En cours", t.working, working, t),
-      resting.length > 0 && this.cardSection("Au repos", t.idle ?? t.dim, resting, t),
-    ].filter(Boolean);
-    // Straight in the sidebar's column the scroll area would stretch to its cap: a content-sized box holds it.
-    return v_flex().flex_none()
-      .child(v_flex().id("session-cards").max_h(this.sessionCardsMaxHeight()).overflow_y_scrollbar().children(sections));
-  }
-
-  // Half the sidebar, in the logical px max_h takes.
-  sessionCardsMaxHeight() {
-    if (!this.sidebarHeight) return SESSION_CARDS_MAX_HEIGHT_UNMEASURED;
-    return Math.floor(this.sidebarHeight / settings().zoom * SESSION_CARDS_MAX_SHARE);
   }
 
   terminalRow(p, indent, t, guideX = null) {
@@ -1933,17 +1331,7 @@ export default class Spaces extends View {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    const blocked = this.agentsWithStatus("blocked");
-    const working = this.agentsWithStatus("working").filter((a) => !isRoutineSession(a));
-    const now = Date.now();
-    const resting = this.agentsWithStatus(...RESTING_STATUSES).filter((a) => this.restedRecently(a, now) && !isRoutineSession(a));
-    const hasCards = blocked.length + working.length + resting.length > 0;
-    const railSessions = collapsed ? this.railSessions([["Needs you", blocked], ["En cours", working], ["Au repos", resting]], t) : null;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .on_size_change(({ height }, cx) => { if (height !== this.sidebarHeight) { this.sidebarHeight = height; cx.notify(); } })
-      .when(Boolean(railSessions), (el) => el.child(railSessions))
-      .when(!collapsed && hasCards, (el) => el.child(this.sessionCards(blocked, working, resting, t)))
-      .when(!collapsed && hasCards, (el) => el.child(div().flex_none().h(1).mx(SECTION_TITLE_INSET).mt(2).mb(6).bg(t.border)))
       .child(h_flex().h(SECTION_TITLE_HEIGHT).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(2).items_center()
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child(div().flex_1().text_size(11).font_semibold().text_color(t.muted).child("Spaces")))
