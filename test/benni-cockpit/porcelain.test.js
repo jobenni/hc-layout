@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePorcelain, summary } from "../../mods/benni-cockpit/porcelain.js";
+import { parsePorcelain, summary, splitIgnored } from "../../mods/benni-cockpit/porcelain.js";
 
 test("porcelain lines give one entry each with its status code and path", () => {
   assert.deepEqual(parsePorcelain(" M a\n?? b\nD  c\n"), [
@@ -28,4 +28,10 @@ test("a renamed file is listed under its new path, and a quoted path loses its q
 
 test("bytes git writes in octal come back as their UTF-8 characters", () => {
   assert.deepEqual(parsePorcelain(' M "caf\\303\\251 \\"x\\".md"'), [{ code: "M", path: 'café "x".md' }]);
+});
+
+test("with --ignored, what git ignores is set apart from what is not committed", () => {
+  const { files, ignored } = splitIgnored(parsePorcelain(" M src/a.ts\n!! .env\n?? notes.md\n!! node_modules/\n"));
+  assert.deepEqual(files, [{ code: "M", path: "src/a.ts" }, { code: "??", path: "notes.md" }]);
+  assert.deepEqual(ignored, [".env", "node_modules/"]);
 });

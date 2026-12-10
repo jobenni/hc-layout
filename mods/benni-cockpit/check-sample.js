@@ -65,8 +65,14 @@ function sampleCards() {
   const files = [{ code: "M", path: "src/parser.ts" }, { code: "A", path: "src/lexer.ts" }, { code: "??", path: "notes/bench.md" }, { code: "D", path: "old/format.ts" }];
   return {
     "|30": { phase: "checking", text: "Vérification du worktree…" },
-    "|31": { phase: "clean", worktree: "/Users/x/.herdr/worktrees/hc-layout/feat-bench-parseur", keeps: "La branche feat/bench-parseur et ses commits restent." },
-    "|32": { phase: "dirty", title: "9 fichiers non commités", files, more: "+ 5 autres", worktree: "/w/hc-layout/feat-x" },
+    "|31": {
+      phase: "clean", worktree: "/Users/x/.herdr/worktrees/hc-layout/feat-bench-parseur", keeps: "La branche feat/bench-parseur et ses commits restent.",
+      ignored: "Ignorés par git, supprimés aussi : .env, node_modules/",
+    },
+    "|32": {
+      phase: "dirty", title: "9 fichiers non commités · 1 commit hors branche", files, more: "+ 5 autres", worktree: "/w/hc-layout/feat-x",
+      ignored: "Ignorés par git, supprimés aussi : .env, node_modules/, dist/ + 2 autres",
+    },
     "|33": { phase: "in-place" },
     "|34": { phase: "running", text: "Suppression du worktree…" },
     "|35": { phase: "error", error: "Nettoyage impossible : le dossier /w/x n'existe plus." },

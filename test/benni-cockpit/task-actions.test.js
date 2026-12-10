@@ -83,6 +83,25 @@ test("more files than the worker lists still count in the title and the rest lin
   assert.deepEqual([card.title, card.more], ["80 fichiers non commités", "+ 74 autres"]);
 });
 
+test("commits on no branch make the red card too, and say how many", () => {
+  const result = { outcome: "dirty", worktree: "/w/x", branch: "", files: [], fileCount: 0, strayCommits: 1 };
+  const card = cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result }), clean: null });
+  assert.equal(card.phase, "dirty");
+  assert.equal(card.title, "1 commit hors branche");
+  const both = cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result: { ...result, files: files(4), fileCount: 4, strayCommits: 3 } }), clean: null });
+  assert.equal(both.title, "4 fichiers non commités · 3 commits hors branche");
+});
+
+test("files git ignores, which the removal deletes too, are named on the card before it runs", () => {
+  const result = { outcome: "remove", worktree: "/w/x", branch: "b", files: [], fileCount: 0, ignored: [".env", "node_modules/", "dist/", ".cache/", "tmp/"], ignoredCount: 5 };
+  const clean = cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result }), clean: null });
+  assert.equal(clean.ignored, "Ignorés par git, supprimés aussi : .env, node_modules/, dist/ + 2 autres");
+  const dirty = cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result: { ...result, outcome: "dirty", files: files(1), fileCount: 1, ignored: [".env"], ignoredCount: 1 } }), clean: null });
+  assert.equal(dirty.ignored, "Ignorés par git, supprimés aussi : .env");
+  const none = cleanCard({ check: entry("c", "clean-check", "", 11, "done", { result: { ...result, ignored: [], ignoredCount: 0 } }), clean: null });
+  assert.equal(none.ignored ?? null, null);
+});
+
 test("a project worked in place has nothing to remove", () => {
   const check = entry("c", "clean-check", "", 11, "done", { result: { outcome: "in-place", worktree: "/r", branch: "main", files: [], fileCount: 0 } });
   assert.deepEqual(cleanCard({ check, clean: null }), { phase: "in-place" });

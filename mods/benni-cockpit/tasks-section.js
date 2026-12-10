@@ -421,7 +421,8 @@ export class TasksSection {
         .child(v_flex().gap(4)
           .child(div().text_size(12).font_medium().text_color(t.foreground).child("Supprimer le worktree ?"))
           .child(div().text_size(11).text_color(t.dim).overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(card.worktree))
-          .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(card.keeps)))
+          .child(div().text_size(11.5).text_color(t.muted).whitespace_normal().child(card.keeps))
+          .when(Boolean(card.ignored), (el) => el.child(div().text_size(11).text_color(t.dim).whitespace_normal().child(card.ignored))))
         .child(buttons(cancel, stepButton(`task-clean-go-${row.key}`, "Nettoyer", t.ansi5, (cx) => this.clean(row, false, cx))));
     } else if (card.phase === "dirty") {
       content = confirmCard(id, t)
@@ -431,6 +432,7 @@ export class TasksSection {
           .child(div().id(`task-clean-file-${row.key}-${index}`).flex_1().min_w(0).truncate().text_color(t.muted).child(file.path))))
           .when(Boolean(card.more), (el) => el.child(div().pl(22).text_size(11).text_color(t.dim).child(card.more))))
         .child(div().text_size(11.5).text_color(t.muted).child("Ils seront perdus. La branche reste."))
+        .when(Boolean(card.ignored), (el) => el.child(div().text_size(11).text_color(t.dim).whitespace_normal().child(card.ignored)))
         .child(div().id(`task-clean-open-${row.key}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.underline())
           .on_click((_e, cx) => { cx.stop_propagation(); this.openWorktree(row, card.worktree, cx); })
           .child("Ouvrir le worktree pour commiter"))

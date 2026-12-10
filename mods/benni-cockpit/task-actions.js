@@ -70,7 +70,23 @@ export function taskOperations(launches, queue = {}) {
 }
 
 const CARD_FILES_SHOWN = 6;
+const CARD_IGNORED_SHOWN = 3;
 const CHECKING = stepText("check", "running");
+
+function dirtyTitle(fileCount, strayCommits) {
+  const parts = [];
+  if (fileCount > 0) parts.push(fileCount === 1 ? "1 fichier non commité" : `${fileCount} fichiers non commités`);
+  if (strayCommits > 0) parts.push(strayCommits === 1 ? "1 commit hors branche" : `${strayCommits} commits hors branche`);
+  return parts.join(" · ");
+}
+
+// The paths git ignores, which `git worktree remove` deletes with the folder, forced or not.
+function ignoredLine(result) {
+  const ignored = result.ignored ?? [];
+  if (ignored.length === 0) return {};
+  const more = moreText((result.ignoredCount ?? ignored.length) - Math.min(ignored.length, CARD_IGNORED_SHOWN));
+  return { ignored: `Ignorés par git, supprimés aussi : ${ignored.slice(0, CARD_IGNORED_SHOWN).join(", ")}${more ? ` ${more}` : ""}` };
+}
 
 function resultCard(result) {
   if (result.outcome === "in-place") return { phase: "in-place" };
@@ -79,13 +95,19 @@ function resultCard(result) {
     const shown = result.files.slice(0, CARD_FILES_SHOWN);
     return {
       phase: "dirty",
-      title: count === 1 ? "1 fichier non commité" : `${count} fichiers non commités`,
+      title: dirtyTitle(count, result.strayCommits ?? 0),
       files: shown,
       more: moreText(count - shown.length),
       worktree: result.worktree,
+      ...ignoredLine(result),
     };
   }
-  return { phase: "clean", worktree: result.worktree, keeps: result.branch ? `La branche ${result.branch} et ses commits restent.` : "La branche et ses commits restent." };
+  return {
+    phase: "clean",
+    worktree: result.worktree,
+    keeps: result.branch ? `La branche ${result.branch} et ses commits restent.` : "La branche et ses commits restent.",
+    ...ignoredLine(result),
+  };
 }
 
 const failedCard = (entry) => ({ phase: "error", error: `Nettoyage impossible : ${entry.error}` });

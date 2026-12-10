@@ -41,6 +41,14 @@ export function parsePorcelain(text) {
     });
 }
 
+/** { files, ignored } from parsePorcelain of `status --porcelain --ignored`: what is not committed, and the paths git ignores (`!!`). */
+export function splitIgnored(entries) {
+  return {
+    files: entries.filter((entry) => entry.code !== "!!"),
+    ignored: entries.filter((entry) => entry.code === "!!").map((entry) => entry.path),
+  };
+}
+
 /** « + n autres » for `left` entries not shown, null when none is left out. */
 export const moreText = (left) => (left > 0 ? `+ ${left} ${left === 1 ? "autre" : "autres"}` : null);
 

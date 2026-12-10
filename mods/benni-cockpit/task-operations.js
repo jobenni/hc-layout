@@ -106,12 +106,13 @@ export function resumeMode(task, folderExists) {
 
 /**
  * What Nettoyer does with a task's checkout: "in-place" (the main checkout: nothing to remove),
- * "dirty" (uncommitted files and no « Supprimer quand même »), or "remove", with git's --force only
- * when forced. The branch is never deleted, whatever the outcome.
+ * "dirty" (uncommitted files, or `strayCommits` on no branch that the removal would lose, and no
+ * « Supprimer quand même »), or "remove", with git's --force only when forced. The branch is never
+ * deleted, whatever the outcome.
  */
-export function cleanOutcome({ linked, files, force }) {
+export function cleanOutcome({ linked, files, strayCommits = 0, force }) {
   if (!linked) return { outcome: "in-place" };
-  if (files.length > 0 && !force) return { outcome: "dirty" };
+  if ((files.length > 0 || strayCommits > 0) && !force) return { outcome: "dirty" };
   return { outcome: "remove", force: Boolean(force) };
 }
 

@@ -84,6 +84,11 @@ test("Nettoyer refuses uncommitted files unless forced, and has nothing to remov
   assert.deepEqual(cleanOutcome({ linked: false, files: [], force: true }), { outcome: "in-place" });
 });
 
+test("commits on no branch (a detached HEAD) stop Nettoyer like uncommitted files, unless forced", () => {
+  assert.deepEqual(cleanOutcome({ linked: true, files: [], strayCommits: 2, force: false }), { outcome: "dirty" });
+  assert.deepEqual(cleanOutcome({ linked: true, files: [], strayCommits: 2, force: true }), { outcome: "remove", force: true });
+});
+
 test("Tout reprendre takes the running tasks with no live agent and no operation under way, on reachable machines, in list order", () => {
   const byMachine = {
     "": [

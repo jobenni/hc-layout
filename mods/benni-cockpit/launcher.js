@@ -16,9 +16,9 @@ import {
   pendingRequests, startProgress, withStep, finishProgress, pruneProgress, interruptedProgress, stepText, closeTarget, resumeMode,
   cleanOutcome, tasksToResume, sessionTerminal, launchFailedNotice, resumeAllNotice, cleanedNotice,
 } from "./task-operations.js";
-import { parsePorcelain } from "./porcelain.js";
+import { parsePorcelain, splitIgnored } from "./porcelain.js";
 import {
-  resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelain, removeWorktree, folderExists,
+  resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelainWithIgnored, strayCommits, removeWorktree, folderExists,
 } from "./git-ops.js";
 
 export const REQUESTS_KEY = "benni.cockpit.requests";
@@ -467,11 +467,13 @@ export class Launcher {
         this.done(this.step(entry, "check", "done", {}), { outcome: "in-place", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
         return true;
       }
-      const files = parsePorcelain(await porcelain(found.root, machine));
-      const { outcome, force } = cleanOutcome({ linked: found.linked, files, force: !checkOnly && Boolean(request.force) });
+      const { files, ignored } = splitIgnored(parsePorcelain(await porcelainWithIgnored(found.root, machine)));
+      const stray = found.linked ? await strayCommits(found.root, machine) : 0;
+      const { outcome, force } = cleanOutcome({ linked: found.linked, files, strayCommits: stray, force: !checkOnly && Boolean(request.force) });
       const result = {
         outcome, worktree: found.root, branch: task.branch || await currentBranch(found.root, machine),
-        files: files.slice(0, PUBLISHED_FILES_MAX), fileCount: files.length,
+        files: files.slice(0, PUBLISHED_FILES_MAX), fileCount: files.length, strayCommits: stray,
+        ignored: ignored.slice(0, PUBLISHED_FILES_MAX), ignoredCount: ignored.length,
       };
       entry = this.step(entry, "check", "done", {});
       if (checkOnly || outcome !== "remove") {

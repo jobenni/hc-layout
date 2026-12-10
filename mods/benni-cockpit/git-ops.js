@@ -70,9 +70,14 @@ export async function currentBranch(folder, on) {
   }
 }
 
-/** `git status --porcelain` of a checkout, raw (paths unescaped by parsePorcelain). */
-export function porcelain(folder, on) {
-  return runGit(["--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain"], folder, on);
+/** `git status --porcelain --ignored` of a checkout, raw (paths unescaped by parsePorcelain, ignored ones `!!`). */
+export function porcelainWithIgnored(folder, on) {
+  return runGit(["--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain", "--ignored"], folder, on);
+}
+
+/** How many commits of the checkout's HEAD no branch, tag or remote branch holds (0 on a branch). */
+export async function strayCommits(folder, on) {
+  return Number((await runGit(["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"], folder, on)).trim()) || 0;
 }
 
 /** Removes the worktree folder and git's record of it; `force` only for « Supprimer quand même ». The branch stays. */
