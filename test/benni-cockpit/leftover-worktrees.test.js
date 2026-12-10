@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LINKED_WORKTREES_SCRIPT, leftoverCandidates, leftoverKeys, withMachineLeftovers } from "../../mods/benni-cockpit/leftover-worktrees.js";
+import { LINKED_WORKTREES_SCRIPT, folderInUse, leftoverCandidates, leftoverKeys, withMachineLeftovers } from "../../mods/benni-cockpit/leftover-worktrees.js";
 
 const task = (id, status, fields = {}) => ({ id, status, folder: `/w/${id}`, ...fields });
 
@@ -14,9 +14,16 @@ test("only done tasks with a worktree folder are looked at, each folder once", (
 });
 
 test("the folders the script printed become task keys of that machine", () => {
-  const tasks = [task(1, "closed"), task(2, "closed"), task(3, "running", { folder: "/w/1" })];
+  const tasks = [task(1, "closed"), task(2, "closed"), task(3, "running", { folder: "/w/9" })];
   assert.deepEqual(leftoverKeys("eve", tasks, "/w/1\n"), { "eve|1": true });
   assert.deepEqual(leftoverKeys("", tasks, ""), {});
+});
+
+test("a done task's folder that a task in progress reuses is no leftover", () => {
+  const tasks = [task(1, "closed"), task(3, "paused", { folder: "/w/1" })];
+  assert.equal(folderInUse(tasks, "/w/1"), true);
+  assert.deepEqual(leftoverCandidates(tasks), []);
+  assert.deepEqual(leftoverKeys("eve", tasks, "/w/1\n"), {});
 });
 
 test("a machine's look replaces only its own keys", () => {

@@ -21,7 +21,7 @@ import {
   resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelainWithIgnored, strayCommits, removeWorktree, folderExists,
   branchExists, branchOnlyCommits, defaultBranch, deleteBranch,
 } from "./git-ops.js";
-import { LEFTOVERS_KEY } from "./leftover-worktrees.js";
+import { LEFTOVERS_KEY, folderInUse } from "./leftover-worktrees.js";
 
 export const REQUESTS_KEY = "benni.cockpit.requests";
 export const LAUNCHES_KEY = "benni.cockpit.launches";
@@ -470,6 +470,7 @@ export class Launcher {
       const machine = machineOfKey(machineKey);
       const alreadyClosed = task.status === "closed";
       if (!alreadyClosed) refuseUnless(task, "close");
+      if (alreadyClosed && folderInUse(tasksCache()[machineKey]?.tasks, task.folder)) throw new Error("une autre tâche travaille dans ce worktree.");
       entry = this.step(entry, "check", "running", {});
       if (!task.folder || !(await folderExists(task.folder, machine))) {
         this.done(this.step(entry, "check", "done", {}), { outcome: "gone", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
