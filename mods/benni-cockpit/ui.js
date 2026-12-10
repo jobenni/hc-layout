@@ -12,6 +12,11 @@ export const ICONS = {
   chevronDown: "mods/workspace-chrome/chevron-down.svg",
   copy: "mods/git-graph/icons/copy.svg",
   spinner: "mods/workspace-chrome/spinner.svg",
+  chevronUp: "mods/benni-cockpit/icons/chevron-up.svg",
+  ellipsis: "mods/benni-cockpit/icons/ellipsis.svg",
+  plus: "mods/workspace-chrome/plus.svg",
+  gitBranch: "mods/workspace-chrome/git-branch.svg",
+  search: "mods/workspace-chrome/search.svg",
 };
 
 const BLOCKED_PULSE = { from: 1, to: 0.4, period: 1600 };
@@ -119,3 +124,18 @@ export function bar(id, percent, t, { height = 4, fill = t.muted } = {}) {
 export function chip(text, t, { color = t.muted } = {}) {
   return div().h(16).px(5).flex_none().flex().items_center().rounded(4).text_size(10.5).bg(t.hover).text_color(color).child(text);
 }
+
+/** A popup list's surface (the Select list look): 8 px radius, `popover`, border, large shadow. */
+export const popupSurface = (id, t) => v_flex().id(id).p(4).gap(2).rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg();
+
+/** A 28 px row of a popup list, `hover` under the pointer, `selected` when highlighted. */
+export function popupRow(id, t, { highlighted = false, onPress }) {
+  return h_flex().id(id).h(28).flex_none().px(8).gap(8).items_center().rounded(6).text_size(12.5).cursor_pointer()
+    .when(highlighted, (el) => el.bg(t.selected))
+    .when(!highlighted, (el) => el.hover((s) => s.bg(t.hover)))
+    .active((s) => s.bg(t.selected))
+    .on_click((_e, cx) => { cx.stop_propagation(); onPress(cx); });
+}
+
+/** A pulsing placeholder bar while something loads (skeleton rows). */
+export const skeletonBar = (width, t) => div().h(10).w(width).rounded(4).bg(t.hover).loop("opacity", { from: 1, to: 0.5, period: 1200 });

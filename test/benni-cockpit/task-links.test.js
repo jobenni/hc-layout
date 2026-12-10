@@ -35,6 +35,12 @@ test("a task made before its agent's session was known takes it from the termina
   assert.deepEqual(linkAgents([agent({})], tasks).byAgent.t1, { key: "|12", sessionChanged: false, adopt: true });
 });
 
+test("an agent without a Claude session (another program) is linked by its terminal alone, with nothing to adopt", () => {
+  const tasks = { "": [task({ sessionId: null, terminal: "t1" })] };
+  assert.deepEqual(linkAgents([agent({ sessionId: null })], tasks).byAgent.t1, { key: "|12", sessionChanged: false, adopt: false });
+  assert.equal(linkAgents([agent({ sessionId: null })], { "": [task({ sessionId: "s-1", terminal: "t1" })] }).byAgent.t1, undefined);
+});
+
 test("the tab is renamed only when nobody named it or it already carries the task's id", () => {
   assert.equal(tabNameFor({ name: "2", named: false }, 12, "Refonte du parseur"), "12 · Refonte du parseur");
   assert.equal(tabNameFor({ name: "12 · Ancien titre", named: true }, 12, "Refonte du parseur"), "12 · Refonte du parseur");
