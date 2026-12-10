@@ -106,6 +106,19 @@ export function parseAgenda(answer, day) {
   return meetings.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 }
 
+/**
+ * A meeting no agenda holds, recorded from now: the artefact's free note id (nouvelleNoteLibre:
+ * « nl-YYYYMMDD-<suffix> », the Paris day), no Outlook event, no participant, its end set when the
+ * recording stops (recording.js). A blank title becomes « Réunion non prévue · 14:02 ».
+ */
+export function unplannedMeeting({ suffix, title, now }) {
+  const start = new Date(now).toISOString();
+  return {
+    outlookId: null, meetingId: `nl-${parisDay(now).replace(/-/g, "")}-${suffix}`, title: text(title) || `Réunion non prévue · ${parisClock(start)}`,
+    start, end: null, organizer: null, participants: [], link: null,
+  };
+}
+
 const SOON_MS = 15 * MINUTE;
 
 /**

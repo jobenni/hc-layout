@@ -1,13 +1,14 @@
-import { div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { div, svg } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { theme, shared, props, closeOverlay, checking } from "herdr";
-import { defaultMeeting, parisDay } from "./agenda.js";
+import { defaultMeeting, parisDay, parisClock, unplannedMeeting } from "./agenda.js";
+import { randomUuid } from "./launch-plan.js";
 import { pickerRows, pickerDateLine, agendaNeedsRead, startProblem } from "./recording-view.js";
 import { ALREADY_RECORDING } from "./recording.js";
 import { RECORDING_KEY, AGENDA_KEY } from "./recorder.js";
 import { sendRecordingRequest } from "./recording-open.js";
 import { recordingSample } from "./recording-sample.js";
-import { notice, textButton, skeletonBar } from "./ui.js";
+import { ICONS, notice, textButton, skeletonBar } from "./ui.js";
 
 const OUTCOME_LOOK_MS = 300;
 const SOURCES = [
@@ -15,6 +16,8 @@ const SOURCES = [
   { id: "teams", label: "Appel Teams · micro + Mac" },
 ];
 const ROW_HEIGHT = 40;
+// The picker's choice for a meeting no agenda holds (agenda.js unplannedMeeting).
+const UNPLANNED = "unplanned";
 
 const agendaOf = (value) => (value && typeof value === "object" ? value : null);
 
@@ -22,13 +25,15 @@ const agendaOf = (value) => (value && typeof value === "object" ? value : null);
  * « Enregistrer une réunion » (role "record", a 340 by 420 popup under the mic button, or a dialog
  * from the palette): today's meetings read by the worker (shared "benni.cockpit.agenda", read again
  * when older than 5 minutes), the one under way or starting within 15 minutes chosen, the sound
- * source (localStorage "record.source"), then Démarrer, which leaves a record-start request and
+ * source (localStorage "record.source"), or « Réunion non prévue » with its subject typed in, then Démarrer, which leaves a record-start request and
  * stays open until the worker answers: closed once it records, its reason shown when it cannot.
  */
 export class RecordPicker {
   init(cx) {
     this.sample = checking() ? recordingSample(Date.now()) : null;
-    this.picked = null; // meeting id Johan chose, until then the default
+    this.picked = null; // meeting id Johan chose (UNPLANNED: none of the agenda), until then the default
+    this.subject = InputState.new({ placeholder: "Objet (facultatif)" });
+    this.subject.on("submit", (_e, cx) => this.startUnplanned(cx));
     this.source = localStorage.getItem("record.source") === "teams" ? "teams" : "presentiel";
     this.startId = null; // the record-start request waiting for its outcome
     this.problem = null; // { text, copy } once the worker refused the start
@@ -42,6 +47,7 @@ export class RecordPicker {
   async close() {
     this.watch?.cancel();
     this.meetingsScroll.release();
+    this.subject.release();
   }
 
   closePicker() {
@@ -76,6 +82,7 @@ export class RecordPicker {
   }
 
   chosen(meetings, now) {
+    if (this.picked === UNPLANNED) return null;
     const picked = meetings.find((meeting) => meeting.meetingId === this.picked);
     return picked ?? defaultMeeting(meetings, now);
   }
@@ -84,6 +91,19 @@ export class RecordPicker {
     if (!meeting || this.startId || this.sample) return;
     this.problem = null;
     this.startId = sendRecordingRequest("record-start", { meeting, source: this.source });
+    cx.notify();
+  }
+
+  // The meeting starts now: its subject is read when Démarrer is pressed.
+  startUnplanned(cx) {
+    if (this.picked !== UNPLANNED) return;
+    const now = Date.now();
+    this.start(unplannedMeeting({ suffix: randomUuid().replace(/-/g, "").slice(0, 6), title: this.subject.value(), now }), cx);
+  }
+
+  pickUnplanned(cx) {
+    this.picked = UNPLANNED;
+    this.subject.focus();
     cx.notify();
   }
 
@@ -119,6 +139,21 @@ export class RecordPicker {
         .child(div().truncate().text_size(11).text_color(t.dim).child(row.detail)));
   }
 
+  // Last in the list: a meeting the agenda does not hold, starting now; chosen, its subject field opens.
+  unplannedRow(t) {
+    const selected = this.picked === UNPLANNED;
+    return v_flex().id("record-meeting-unplanned").relative().flex_none().px(10).py(6).gap(6).rounded(7)
+      .when(selected, (el) => el.bg(t.selected).child(div().absolute().left(3).top(8).bottom(8).w(2).rounded_full().bg(t.accent)))
+      .when(!selected, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)).on_click((_e, cx) => this.pickUnplanned(cx)))
+      .child(h_flex().h(ROW_HEIGHT - 12).gap(8).items_center()
+        .child(h_flex().w(40).flex_none().child(svg(ICONS.plus).size(14).text_color(t.muted)))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().truncate().text_size(12.5).child("Réunion non prévue"))
+          .child(div().truncate().text_size(11).text_color(t.dim).child(`Hors agenda · commence à ${parisClock(new Date().toISOString())}`))))
+      .when(selected, (el) => el.child(div().pl(48)
+        .child(Input.new(this.subject).w_full().h(28).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(12.5).text_color(t.foreground))));
+  }
+
   skeleton(t) {
     return v_flex().gap(2)
       .children([60, 45, 70].map((width) => h_flex().h(ROW_HEIGHT).px(10).gap(8).items_center()
@@ -149,6 +184,7 @@ export class RecordPicker {
     } else if (!failed) {
       blocks.push(div().px(10).py(8).text_size(12).text_color(t.muted).whitespace_normal().child("Aucune réunion aujourd'hui dans l'agenda."));
     }
+    blocks.push(this.unplannedRow(t));
     return v_flex().id("record-meetings").flex_1().min_h(0).p(6).gap(2).overflow_y_scroll()
       .when(!this.sample, (el) => el.track_scroll(this.meetingsScroll))
       .children(blocks);
@@ -180,13 +216,14 @@ export class RecordPicker {
   // « ● Démarrer »: the one button tinted with the alert colour, since it starts a recording.
   startButton(meeting, recording, t) {
     const starting = Boolean(this.startId);
-    const disabled = !meeting || recording || starting;
+    const unplanned = this.picked === UNPLANNED;
+    const disabled = (!meeting && !unplanned) || recording || starting;
     return h_flex().id("record-start").h(28).px(12).gap(6).flex_none().items_center().rounded(7).border_1().text_size(12).font_medium()
       .border_color(t.blocked + "55").bg(t.blocked + "1a").text_color(t.blocked)
       .when(recording, (el) => el.tooltip(ALREADY_RECORDING))
       .when(disabled, (el) => el.opacity(0.4))
       .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.blocked + "33")).active((s) => s.bg(t.blocked + "40"))
-        .on_click((_e, cx) => this.start(meeting, cx)))
+        .on_click((_e, cx) => (unplanned ? this.startUnplanned(cx) : this.start(meeting, cx))))
       .child(div().size(8).flex_none().rounded_full().bg(t.blocked))
       .child(starting ? "Démarrage…" : "Démarrer");
   }
@@ -214,7 +251,7 @@ export class RecordPicker {
   }
 
   // Under `herdr-app check`: the day's list, the agenda being read, an empty day, an unreadable
-  // agenda, and a start refused for a missing ffmpeg.
+  // agenda, a start refused for a missing ffmpeg, and an unplanned meeting chosen.
   checkViews(now, t) {
     const sample = this.sample;
     const views = [];
@@ -228,6 +265,9 @@ export class RecordPicker {
     draw({ ...sample.agenda, meetings: [], state: "ready" });
     draw({ ...sample.agenda, meetings: [], state: "failed", error: "le connecteur Microsoft 365 ne répond pas" });
     draw(sample.agenda, startProblem("ffmpeg n'est pas installé. brew install ffmpeg"));
+    this.picked = UNPLANNED;
+    draw({ ...sample.agenda, meetings: [], state: "ready" });
+    this.picked = null;
     this.sample = sample;
     this.problem = null;
     return v_flex().children(views);

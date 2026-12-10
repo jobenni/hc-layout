@@ -33,9 +33,12 @@ function move(chains, id, from, patch) {
   return chains.map((candidate) => (candidate.id === id ? { ...candidate, ...patch(chain) } : candidate));
 }
 
+// A meeting recorded without an agenda end (agenda.js unplannedMeeting) ends when its capture does.
+const endedAt = (meeting, now) => (meeting.end ? meeting : { ...meeting, end: new Date(now).toISOString() });
+
 /** Arrêter: the recording waits for its transcription. */
 export const stopRecording = (chains, id, now) => move(chains, id, ["recording"], (chain) => ({
-  state: "queued", recordedMs: now - chain.startedAt, queuedAt: now, terminal: null,
+  state: "queued", recordedMs: now - chain.startedAt, queuedAt: now, terminal: null, meeting: endedAt(chain.meeting, now),
 }));
 
 /** The chain whose transcription starts now: none while one runs, else the longest queued. */
@@ -103,7 +106,7 @@ export const draftFailed = (chains, id, reason) => move(chains, id, ["drafting"]
 
 /** The capture ended without Arrêter (its program died, its terminal went away): what it captured is kept. */
 export const recordingEnded = (chains, id, reason, now) => move(chains, id, ["recording"], (chain) => ({
-  state: "interrupted", recordedMs: now - chain.startedAt, terminal: null, error: reason,
+  state: "interrupted", recordedMs: now - chain.startedAt, terminal: null, error: reason, meeting: endedAt(chain.meeting, now),
 }));
 
 /** « Transcrire ce qui a été capté ». */
