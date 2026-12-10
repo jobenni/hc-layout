@@ -3,14 +3,21 @@ import {
   agents, spaces, terminals, machines, layout, shared, setShared, notify, playSound, run, nextCommand, checking,
   watchFolder, exec, readTextFile, openOverlay,
 } from "herdr";
-import { machineKey } from "./machine-files.js";
-import { sessionLabel, isBatchRelevant } from "./agent-contracts.js";
+import { machineKey, machineOfKey, machineAppDir } from "./machine-files.js";
+import { sessionLabel, isBatchRelevant, contractFolder } from "./agent-contracts.js";
 import { readContractOn, localWatchRoot } from "./contract-reader.js";
 import { buildAgentsModel, signalOf, askers, questionNotice, machineOfAgent, bareTerminal } from "./cockpit-model.js";
 import { nextToasts, announcedSessionsOn } from "./ask-notices.js";
 import { CLAUDE_SETTINGS_LIST, settingsPathsOf, settingsHookState } from "./hook-settings.js";
 import { findNode, openStateStep } from "./open-state.js";
 import { syncTools } from "./tools-sync.js";
+import { syncTasks, changeTasks, changeTask, tasksCache } from "./tasks-store.js";
+import { createTask } from "./tasks.js";
+import { topOfGroup } from "./tasks-view.js";
+import { linkAgents, linkInputs, tasksByMachine, splitTaskKey, tabNameFor, titleToFollow } from "./task-links.js";
+import { parseInbox, sessionOfInboxFile } from "./inbox.js";
+import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
+import { bundleScript, parseBundle } from "./bundle.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
@@ -26,6 +33,9 @@ const REMOTE_POLL_MS = 10000;
 const HOOK_CHECK_MS = 60000;
 const OPEN_STATE_MS = 1000;
 const EMPTY_BATCHES_GAP_MS = 1000;
+const TASKS_POLL_MS = 20000;
+const INBOX_TIMEOUT_MS = 15000;
+const TAB_RENAME_AGAIN_MS = 10000;
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
 
@@ -46,7 +56,9 @@ const machineIsReady = (machine) => {
 /**
  * The Cockpit's only actor, an invisible floating block of the benni layout: it reads the agents'
  * contracts on every machine, publishes them with the tab bar's signal, toasts each new question,
- * checks the Claude settings for the hook, keeps the tools in benni/bin/ and the open state.
+ * checks the Claude settings for the hook, keeps the tools in benni/bin/ and the open state. It
+ * also reads each machine's tasks.json, imports the agents' proposals from their inbox, and keeps
+ * a linked task's session, title and tab name in step with its agent.
  */
 export class CockpitWorker {
   init(cx) {
@@ -63,12 +75,18 @@ export class CockpitWorker {
     this.published = {};
     this.announced = storedList("asks.announced");
     this.lastToastAt = Number(localStorage.getItem("asks.lastToastAt")) || 0;
+    this.tasksReading = new Set(); // machine keys whose tasks.json is being read
+    this.inboxImporting = new Set();
+    this.taskWrites = new Set(); // task keys with a write under way
+    this.tabRenames = new Map(); // tab id -> { name, at } last asked for
 
     this.syncToolsOn(null, cx);
     this.checkHook(cx);
     this.watchLocal(cx);
     this.lookAtLocal(cx);
     this.keepOpenState();
+    this.pollTasks(cx);
+    cx.timer.every(TASKS_POLL_MS, (cx) => this.pollTasks(cx));
     cx.timer.every(LOCAL_LOOK_MS, (cx) => this.lookAtLocal(cx));
     cx.timer.every(REMOTE_POLL_MS, (cx) => this.pollRemotes(cx));
     cx.timer.every(HOOK_CHECK_MS, (cx) => {
@@ -110,7 +128,7 @@ export class CockpitWorker {
     const sinceRead = Date.now() - this.localReadAt;
     const due = look !== this.localLook || sinceRead > LOCAL_SAFETY_MS || (!this.watching && sinceRead > LOCAL_POLL_WITHOUT_WATCH_MS);
     if (due && this.readMachine(null, cx)) this.localLook = look;
-    else this.publish(null);
+    else this.publish(null, cx);
   }
 
   pollRemotes(cx) {
@@ -149,8 +167,11 @@ export class CockpitWorker {
           if (Date.now() - emptyAt < EMPTY_BATCHES_GAP_MS) { this.watching = false; return; }
           emptyAt = Date.now();
           this.readMachine(null, cx);
-        } else if (isBatchRelevant(batch, root, this.localPaths)) {
-          this.readMachine(null, cx);
+          this.syncTasksOn(null, cx);
+        } else {
+          if (isBatchRelevant(batch, root, this.localPaths)) this.readMachine(null, cx);
+          if (batch.some((path) => path === root || path === `${root}/tasks.json`)) this.syncTasksOn(null, cx);
+          if (batch.some((path) => path === root || path.startsWith(`${root}/cockpit/inbox`))) this.importInbox(null, cx);
         }
       }
     });
@@ -186,7 +207,7 @@ export class CockpitWorker {
       } finally {
         this.reading.delete(key);
       }
-      this.publish({ [key]: asking });
+      this.publish({ [key]: asking }, cx);
       if (this.readAgain.delete(key)) this.readMachine(machine, cx);
     });
     return true;
@@ -201,7 +222,7 @@ export class CockpitWorker {
   }
 
   /** asksByMachine: { [machineKey]: sessions with a question, or null when that read failed }; null: no read. */
-  publish(asksByMachine) {
+  publish(asksByMachine, cx) {
     const live = agents();
     const spaceMachines = new Map(spaces().map((space) => [space.id, space.machine ?? null]));
     const previous = shared(AGENTS_KEY);
@@ -216,6 +237,7 @@ export class CockpitWorker {
     this.setIfChanged(AGENTS_KEY, model);
     this.setIfChanged(SIGNAL_KEY, signalOf(live, model));
     if (asksByMachine) this.announceQuestions(asksByMachine, live, model);
+    this.followAgents(live, model, cx);
   }
 
   announceQuestions(asksByMachine, live, model) {
@@ -275,5 +297,114 @@ export class CockpitWorker {
     this.openRestored = step.restored;
     if (step.command) run(step.command, { id: COCKPIT_NODE });
     if (step.publish !== null) setShared(OPEN_KEY, step.publish);
+  }
+
+  // Every TASKS_POLL_MS: each machine's tasks.json, then its inbox. This computer is also read when
+  // the watch sees tasks.json or an inbox file change.
+  pollTasks(cx) {
+    const named = machines().filter((machine) => machine.name).map((machine) => machine.name);
+    for (const machine of [null, ...named]) {
+      this.syncTasksOn(machine, cx);
+      if (machineIsReady(machine)) this.importInbox(machine, cx);
+    }
+  }
+
+  syncTasksOn(machine, cx) {
+    const key = machineKey(machine);
+    if (this.tasksReading.has(key)) return;
+    this.tasksReading.add(key);
+    cx.spawn(async () => {
+      try {
+        await syncTasks(machine);
+      } finally {
+        this.tasksReading.delete(key);
+      }
+    });
+  }
+
+  /**
+   * Imports what agents proposed in `machine`'s inbox: claims the files (renamed `.taking-<s>`, so
+   * only one Herdr client takes each), adds their proposals to tasks.json, then deletes them. A
+   * failed write leaves them claimed; they are taken again once the claim is stale.
+   */
+  importInbox(machine, cx) {
+    const key = machineKey(machine);
+    if (this.inboxImporting.has(key)) return;
+    this.inboxImporting.add(key);
+    cx.spawn(async () => {
+      try {
+        const folder = `${contractFolder(await machineAppDir(machine))}/inbox`;
+        const claim = await exec("sh", ["-c", INBOX_CLAIM_SCRIPT, "sh", folder, String(Math.floor(Date.now() / 1000))], { on: machine, timeout: INBOX_TIMEOUT_MS });
+        const paths = claimedPaths(claim.stdout);
+        if (paths.length === 0) return;
+        const read = await exec("sh", ["-c", bundleScript, "sh", ...paths], { on: machine, timeout: INBOX_TIMEOUT_MS });
+        if (read.code !== 0) throw new Error(read.stderr.trim() || "boîte de propositions illisible");
+        const texts = parseBundle(read.stdout, paths);
+        const proposals = paths.flatMap((path) => parseInbox(texts[path] ?? "").map((proposal) => ({ ...proposal, addedBy: sessionOfInboxFile(path) })));
+        if (proposals.length > 0) {
+          const now = new Date().toISOString();
+          // Added last line first, so the first line ends on top of its group.
+          await changeTasks(machine, (file) => [...proposals].reverse().reduce((next, proposal) => createTask(next, {
+            title: proposal.title, status: proposal.status, machine: key, now, addedBy: proposal.addedBy,
+            order: topOfGroup(tasksCache(), key, next, proposal.status),
+          }).file, file), now);
+        }
+        await exec("rm", ["-f", ...paths], { on: machine, timeout: INBOX_TIMEOUT_MS });
+      } catch (error) {
+        console.log(`benni-cockpit: propositions sur ${machine ?? "cet ordinateur"} : ${error?.message ?? error}`);
+      } finally {
+        this.inboxImporting.delete(key);
+      }
+    });
+  }
+
+  // A linked agent's task takes its session when the task had none, and its title when the agent
+  // writes one; its tab is renamed « <id> · <titre> » unless someone named it otherwise.
+  followAgents(live, model, cx) {
+    if (!cx) return;
+    const cache = tasksCache();
+    const tasks = tasksByMachine(cache);
+    const { byAgent } = linkAgents(linkInputs(live, model), tasks);
+    for (const agent of live) {
+      const link = byAgent[agent.address];
+      if (!link || link.sessionChanged) continue;
+      const entry = model[agent.address];
+      const { machine, id } = splitTaskKey(link.key);
+      const task = tasks[machine]?.find((candidate) => candidate.id === id);
+      if (!task || cache[machine]?.state !== "ready") continue;
+      if (link.adopt) {
+        this.writeTask(machine, id, (current) => (current.sessionId ? current : { ...current, sessionId: entry.sessionId, updatedAt: new Date().toISOString() }), cx);
+      } else {
+        const title = titleToFollow(task, entry.title);
+        if (title) this.writeTask(machine, id, (current) => (current.title === title ? current : { ...current, title, updatedAt: new Date().toISOString() }), cx);
+      }
+      if (entry.title) this.renameTab(agent.tab, id, entry.title);
+    }
+  }
+
+  /** One write at a time per task; `update(task)` returns it unchanged when there is nothing to do. */
+  writeTask(machine, id, update, cx) {
+    const key = `${machine}|${id}`;
+    if (this.taskWrites.has(key)) return;
+    this.taskWrites.add(key);
+    cx.spawn(async () => {
+      try {
+        await changeTask(machineOfKey(machine), id, update, new Date().toISOString());
+      } catch (error) {
+        console.log(`benni-cockpit: tâche ${id} sur ${machine || "cet ordinateur"} : ${error?.message ?? error}`);
+      } finally {
+        this.taskWrites.delete(key);
+      }
+    });
+  }
+
+  renameTab(tabId, taskId, title) {
+    const tab = spaces().flatMap((space) => space.tabs ?? []).find((candidate) => candidate.id === tabId);
+    const name = tab ? tabNameFor(tab, taskId, title) : null;
+    if (!name) return;
+    const last = this.tabRenames.get(tabId);
+    if (last?.name === name && Date.now() - last.at < TAB_RENAME_AGAIN_MS) return;
+    this.tabRenames.set(tabId, { name, at: Date.now() });
+    run("tab.rename", { id: tabId, name });
   }
 }
