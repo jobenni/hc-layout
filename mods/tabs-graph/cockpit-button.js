@@ -3,6 +3,7 @@
 
 const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
 
+/** waiting: the red pill's count; otherWaits: the accent dot (a launch failed with no dialog showing it). */
 export function cockpitButtonState(signal, platform) {
   const waiting = count(signal?.needsYou);
   const others = count(signal?.others);
@@ -13,5 +14,5 @@ export function cockpitButtonState(signal, platform) {
     : others > 1 ? `${others} choses à voir`
     : others === 1 ? "1 chose à voir"
     : null;
-  return { waiting, tooltip: ["Cockpit", news, shortcut].filter(Boolean).join(" · ") };
+  return { waiting, otherWaits: waiting === 0 && others > 0, tooltip: ["Cockpit", news, shortcut].filter(Boolean).join(" · ") };
 }
