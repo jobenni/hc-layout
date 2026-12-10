@@ -1,24 +1,17 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, exec, readTextFile, theme, window, layout, props, run, appHome, home, checking } from "herdr";
-import {
-  readWorktrees, issueBranchNumber, issueBranchName, defaultBaseRef, addWorktree,
-  hasUncommittedChanges, removeWorktreeAndBranch,
-} from "./git.js";
+import { spaces, panes, agents, terminals, focused, exec, theme, window, layout, props, run, shared, setShared, openOverlay, checking } from "herdr";
+import { readWorktrees, issueBranchNumber, hasUncommittedChanges, removeWorktreeAndBranch } from "./git.js";
 import { forgeOf, checksSummary, isPullRequestFinished } from "./forge.js";
+import { issueLaunchTarget, sessionAgent } from "./cockpit-launch.js";
 
 const REFRESH_EVERY_MS = 30000;
 const ICONS = "mods/gh-issues/icons";
-const PROMPT_DRAFT_PLUGIN = `${appHome()}/mods/gh-issues/claude-draft`;
-// Through the user's own shell, so a `claude` function or alias in their rc file
-// (e.g. one picking a Claude profile from the folder) applies.
-const CLAUDE_VIA_LOGIN_SHELL = [
-  'case "${SHELL##*/}" in',
-  '  fish) exec "$SHELL" -c \'claude $argv\' -- "$@" ;;',
-  '  bash|zsh) exec "$SHELL" -ic \'claude "$@"\' claude "$@" ;;',
-  "esac",
-  'exec claude "$@"',
-].join("\n");
+// benni-cockpit's « + Claude » dialog, opened exactly as the Cockpit opens it (same props, one store),
+// prefilled through its target key; benni-cockpit's worker runs the launch.
+const COCKPIT_LAUNCH_TARGET_KEY = "benni.cockpit.launchTarget";
+const COCKPIT_LAUNCH_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 560, height: 440, props: { role: "launch" } };
+const COCKPIT_TASKS_KEY = "benni.machines.tasks";
 const OUTCOME_GLYPH = { success: "✓", failure: "✗", pending: "●", skipped: "○", none: "" };
 const PR_STATE_LABEL = { OPEN: "ouverte", MERGED: "fusionnée", CLOSED: "fermée" };
 const SPACE_CLOSE_WAIT_MS = 10000;
@@ -71,34 +64,6 @@ function isBlockShown(node, hiddenAbove = false) {
   return false;
 }
 
-const DRAFT_PLUGIN_FILES = [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.ts"];
-
-async function homeOf(on) {
-  if (!on) return home();
-  const result = await exec("sh", ["-c", 'printf %s "$HOME"'], { on });
-  if (result.code !== 0 || !result.stdout) throw new Error(`dossier personnel introuvable sur ${on}`);
-  return result.stdout;
-}
-
-// Like the shipped New worktree dialog: the setting's ~ is the home of the space's machine.
-async function worktreesDirectory(machineHome) {
-  let directory = "~/.herdr/worktrees";
-  try { directory = JSON.parse(await readTextFile(`${appHome()}/settings.json`) ?? "{}")?.worktrees?.directory ?? directory; } catch {}
-  return directory.replace(/^~(?=\/|$)/, machineHome);
-}
-
-// Claude runs on the space's machine, so the draft plugin must be on that machine's disk.
-async function draftPluginOn(on, machineHome) {
-  if (!on) return PROMPT_DRAFT_PLUGIN;
-  const target = `${machineHome}/.cache/herdr-gh-issues/claude-draft`;
-  for (const file of DRAFT_PLUGIN_FILES) {
-    const text = await readTextFile(`${PROMPT_DRAFT_PLUGIN}/${file}`);
-    const result = await exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1"', "sh", `${target}/${file}`, text ?? ""], { on });
-    if (result.code !== 0) throw new Error(`copie du plugin de brouillon sur ${on} impossible`);
-  }
-  return target;
-}
-
 function pullRequestLook(pr, t) {
   if (pr.state === "MERGED") return { icon: `${ICONS}/pr-merged.svg`, color: t.ansi5 };
   if (pr.state === "CLOSED") return { icon: `${ICONS}/pr-closed.svg`, color: t.ansi1 };
@@ -135,7 +100,6 @@ export default class GhIssues extends View {
     this.cleanupConfirming = null;
     this.cleaningPath = null;
     this.cleanupReport = "";
-    this.launching = null;
     this.assigning = null;
     this.loading = false;
     this.error = "";
@@ -197,33 +161,11 @@ export default class GhIssues extends View {
     });
   }
 
-  launch(issue, cx) {
-    const { on } = this.repo ?? {};
-    this.launching = issue.number;
-    this.note = "";
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        const branch = issueBranchName(issue);
-        const machineHome = await homeOf(on);
-        const path = `${await worktreesDirectory(machineHome)}/${this.repo.name}/${branch}`;
-        const baseRef = await defaultBaseRef(this.repo.main, on);
-        await addWorktree(this.repo.main, path, branch, baseRef, on);
-        const pluginDir = await draftPluginOn(on, machineHome);
-        run("space.new", {
-          folder: path,
-          machine: on ?? "",
-          tab: `#${issue.number}`,
-          argv: ["env", `CLAUDE_PROMPT_DRAFT=${this.forge.workPrompt(issue)}`, "sh", "-c", CLAUDE_VIA_LOGIN_SHELL, "sh", "--plugin-dir", pluginDir],
-        });
-      } catch (error) {
-        this.note = `Lancement impossible : ${error?.message ?? error}`;
-      } finally {
-        this.launching = null;
-        cx.notify();
-        this.refresh(cx, { withGithub: false });
-      }
-    });
+  // The Cockpit owns launches: its dialog opens on this issue (task, worktree issue-<N>-<slug>, space, Claude).
+  launch(issue) {
+    if (!this.repo?.main || !this.forge) return;
+    setShared(COCKPIT_LAUNCH_TARGET_KEY, issueLaunchTarget(issue, { machine: this.repo.on, repoMain: this.repo.main, prompt: this.forge.workPrompt(issue) }));
+    openOverlay(COCKPIT_LAUNCH_DIALOG);
   }
 
   toggleSelfAssigned(issue, cx) {
@@ -257,7 +199,10 @@ export default class GhIssues extends View {
     return Boolean(this.viewer) && (issue.assignees ?? []).some((a) => a.id === this.viewer.id);
   }
 
+  // The agent of the Cockpit task on the session's branch, else the space showing the worktree, else a new one there.
   openSession(session) {
+    const agent = sessionAgent(shared(COCKPIT_TASKS_KEY), this.repo?.on ?? null, session.branch, agents(), terminals());
+    if (agent) return run("pane.focus", { pane: agent.pane });
     const space = spaceShowing(session.path);
     if (space) run("space.select", { id: space.id });
     else run("space.new", { folder: session.path, machine: this.repo?.on ?? "" });
@@ -408,17 +353,14 @@ export default class GhIssues extends View {
   }
 
   claudeButton(issue, session, t) {
-    const isLaunching = this.launching === issue.number;
     return div().id(`claude-${issue.number}`).w(22).h(22).flex().flex_none().items_center().justify_center().rounded(6)
       .cursor_pointer().hover((s) => s.bg(t.raised))
-      .tooltip(session ? "Ouvrir la session" : isLaunching ? "Création du worktree…" : "Lancer Claude")
-      .on_click((_e, cx) => {
+      .tooltip(session ? "Ouvrir la session" : "Lancer Claude")
+      .on_click(() => {
         if (session) this.openSession(session);
-        else if (!isLaunching) this.launch(issue, cx);
+        else this.launch(issue);
       })
-      .child(isLaunching
-        ? div().text_size(11).text_color(t.muted).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90)
-        : svg(`${ICONS}/claude.svg`).size(14).text_color("#D97757"));
+      .child(svg(`${ICONS}/claude.svg`).size(14).text_color("#D97757"));
   }
 
   issueRow(issue, t) {
