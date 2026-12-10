@@ -8,7 +8,7 @@ import { tasksCache, changeTasks } from "./tasks-store.js";
 import { createTask } from "./tasks.js";
 import { topOfGroup, writeFailureText } from "./tasks-view.js";
 import { addRequest } from "./task-operations.js";
-import { randomUuid } from "./launch-plan.js";
+import { randomUuid, worktreeFolder } from "./launch-plan.js";
 import { checkout, localBranches, folderExists } from "./git-ops.js";
 import { REQUESTS_KEY, LAUNCHES_KEY, LAUNCH_SHOWN_KEY, worktreesDirectory, repoNameOf } from "./launcher.js";
 import {
@@ -176,8 +176,11 @@ export class LaunchDialog {
     if (cx) this.loadPlace(project, machine, cx);
     const current = this.place?.key === placeKey(project, machine) ? this.place : null;
     const place = this.sample ? this.sample.place : current?.state === "ready" ? current : null;
+    // The task's branch when its folder is that branch's worktree here: an earlier launch made it, the worker takes it up again.
+    const taskRoot = this.task?.branch && place ? worktreeFolder(place.worktreesDirectory, place.repoName, this.task.branch) : null;
+    const taskBranch = taskRoot && (this.task.folder === taskRoot || this.task.folder?.startsWith(`${taskRoot}/`)) ? this.task.branch : "";
     const preview = launchPreview({
-      project, machine, brief: this.brief, taskTitle: this.task?.title ?? "", issue: this.target?.issue ?? null, branchEdit: this.branchEdit,
+      project, machine, brief: this.brief, taskTitle: this.task?.title ?? "", taskBranch, issue: this.target?.issue ?? null, branchEdit: this.branchEdit,
       worktreesDirectory: place?.worktreesDirectory ?? null, repoName: place?.repoName ?? null,
     });
     if (cx && preview.folder) this.checkFolder(preview.folder, machine, cx);

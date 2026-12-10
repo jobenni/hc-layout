@@ -54,22 +54,26 @@ export const machineLabel = (machineKey) => machineKey || "Cet ordinateur";
 export const issueBranch = (issue) => branchFromTitle(`issue-${issue.number}-`, issue.title, "").replace(/-$/, "");
 
 /**
- * What the dialog shows under the field: { title, branch, folder, from, inPlace, repoError }.
- * branch: typed by hand (`branchEdit`), else an issue's, else the project's prefix plus the title's
- * slug; null in place or before the brief has a line. folder: the worktree Herdr would make
+ * What the dialog shows under the field: { title, branch, folder, from, inPlace, repoError }, plus
+ * `taskWorktree` when the branch is the existing task's own (`taskBranch`), whose worktree the
+ * worker takes up again. branch: typed by hand (`branchEdit`), else an issue's, else the task's,
+ * else the project's prefix plus the title's slug; null in place or before the brief has a line. folder: the worktree Herdr would make
  * (null while `worktreesDirectory` or `repoName` is unknown), or the project's folder in place.
  */
-export function launchPreview({ project, machine, brief, taskTitle = "", issue = null, branchEdit = null, worktreesDirectory, repoName }) {
+export function launchPreview({ project, machine, brief, taskTitle = "", taskBranch = "", issue = null, branchEdit = null, worktreesDirectory, repoName }) {
   const title = taskTitle || titleFromBrief(brief);
   const repo = repoOn(project, machine);
   const place = machineLabel(machine);
   if (project.worktree === false) {
     return { title, branch: null, folder: repo.path ? folderIn(repo.path, project.subfolder) : null, from: `sur place, sans worktree · ${place}`, inPlace: true, repoError: repo.error ?? null };
   }
-  const derived = issue ? issueBranch(issue) : title ? branchFromTitle(project.branchPrefix, title, "") : null;
+  const derived = issue ? issueBranch(issue) : taskBranch || (title ? branchFromTitle(project.branchPrefix, title, "") : null);
   const branch = branchEdit ?? derived;
   const folder = branch && worktreesDirectory && repoName ? worktreeFolder(worktreesDirectory, repoName, branch) : null;
-  return { title, branch, folder, from: `depuis ${project.baseRef} · ${place}`, inPlace: false, repoError: repo.error ?? null };
+  return {
+    title, branch, folder, from: `depuis ${project.baseRef} · ${place}`, inPlace: false, repoError: repo.error ?? null,
+    ...(taskBranch && branch === taskBranch ? { taskWorktree: true } : {}),
+  };
 }
 
 /**
@@ -83,6 +87,7 @@ export function launchProblems({ brief, preview, branchExists = false, folderExi
   if (preview.repoError) add("project", preview.repoError, "ansi1");
   else if (!preview.inPlace && preview.branch) {
     if (!isValidBranchName(preview.branch)) add("branch", "Nom de branche invalide.", "ansi1");
+    else if (folderExists && preview.taskWorktree) add("folder", "Le worktree de la tâche sera repris.", "muted");
     else if (folderExists) add("folder", "Ce dossier existe déjà : choisis un autre nom de branche.", "ansi1");
     else if (branchExists) add("branch", "La branche existe : le worktree la reprendra.", "muted");
   }

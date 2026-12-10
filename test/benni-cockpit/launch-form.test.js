@@ -154,3 +154,13 @@ test("the field starts with the task's brief, or an issue's title then what Clau
   assert.equal(initialBrief({ draft: "Idée en cours" }), "Idée en cours");
   assert.equal(initialBrief({}), "");
 });
+
+test("an existing task keeps its own branch, and its worktree already there is taken up again, not refused", () => {
+  const task = launchPreview({ project: projects[0], machine: "", brief: "Export", taskTitle: "Export renommé", taskBranch: "feat/export", ...where });
+  assert.equal(task.branch, "feat/export");
+  assert.equal(task.taskWorktree, true);
+  assert.deepEqual(launchProblems({ brief: "Export", preview: task, branchExists: true, folderExists: true }),
+    { lines: [{ row: "folder", text: "Le worktree de la tâche sera repris.", tone: "muted" }], canLaunch: true });
+  const renamed = launchPreview({ project: projects[0], machine: "", brief: "Export", taskBranch: "feat/export", branchEdit: "feat/other", ...where });
+  assert.equal(renamed.taskWorktree, undefined);
+});
