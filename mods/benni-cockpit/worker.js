@@ -21,10 +21,12 @@ import { bundleScript, parseBundle } from "./bundle.js";
 import { Launcher, machineIsReady } from "./launcher.js";
 import { syncProjects } from "./projects-store.js";
 import { openLaunchDialog } from "./launch-open.js";
+import { readDiskSpace, DISK_READ_EVERY_MS } from "./disk.js";
 
 export const AGENTS_KEY = "benni.cockpit.agents";
 export const SIGNAL_KEY = "benni.cockpit.signal";
 export const HOOK_KEY = "benni.cockpit.hook";
+export const DISKS_KEY = "benni.cockpit.disks";
 const OPEN_KEY = "benni.cockpit.open";
 const COCKPIT_NODE = "cockpit";
 
@@ -41,6 +43,8 @@ const INBOX_TIMEOUT_MS = 15000;
 const TAB_RENAME_AGAIN_MS = 10000;
 // Requests are taken when a command says so, and on this timer in case a command never arrives.
 const REQUESTS_LOOK_MS = 2000;
+// A machine that comes back has its disk read within this delay.
+const MACHINES_LOOK_MS = 2000;
 const REQUEST_COMMANDS = new Set(["launch-now", "pause", "resume", "clean-check", "clean"]);
 
 export const HOOK_DIALOG = { mod: "benni-cockpit", kind: "dialog", width: 520, height: 360, props: { role: "hook" } };
@@ -59,7 +63,8 @@ function storedList(name) {
  * contracts on every machine, publishes them with the tab bar's signal, toasts each new question,
  * checks the Claude settings for the hook, keeps the tools in benni/bin/ and the open state. It
  * also reads each machine's tasks.json, imports the agents' proposals from their inbox, and keeps
- * a linked task's session, title and tab name in step with its agent.
+ * a linked task's session, title and tab name in step with its agent, and reads every machine's
+ * free disk space.
  */
 export class CockpitWorker {
   init(cx) {
@@ -84,6 +89,10 @@ export class CockpitWorker {
     this.unseenFailures = new Set(); // launch requests that failed with no dialog showing them, until the column shows
     this.launcher = new Launcher({ agentsModel: () => shared(AGENTS_KEY), onUnseenFailure: (id) => this.unseenFailures.add(id) });
     this.launcher.startUp();
+    const disks = shared(DISKS_KEY);
+    this.disks = disks && typeof disks === "object" ? { ...disks } : {}; // machineKey -> { totalBytes, freeBytes, at, error }
+    this.disksReading = new Set();
+    this.readyMachines = new Set(); // machine keys seen ready at the last look
 
     this.syncToolsOn(null, cx);
     this.checkHook(cx);
@@ -91,6 +100,9 @@ export class CockpitWorker {
     this.lookAtLocal(cx);
     this.keepOpenState();
     this.pollTasks(cx);
+    this.readDisksOfReturningMachines(cx);
+    cx.timer.every(MACHINES_LOOK_MS, (cx) => this.readDisksOfReturningMachines(cx));
+    cx.timer.every(DISK_READ_EVERY_MS, (cx) => this.readAllDisks(cx));
     cx.timer.every(TASKS_POLL_MS, (cx) => this.pollTasks(cx));
     cx.timer.every(LOCAL_LOOK_MS, (cx) => this.lookAtLocal(cx));
     cx.timer.every(REMOTE_POLL_MS, (cx) => this.pollRemotes(cx));
@@ -105,7 +117,10 @@ export class CockpitWorker {
         const command = await nextCommand();
         if (command === "check-hook") this.checkHook(cx);
         else if (command === "install-hook") openOverlay(HOOK_DIALOG);
-        else if (command === "refresh") this.readAll(cx);
+        else if (command === "refresh") {
+          this.readAll(cx);
+          this.readAllDisks(cx);
+        }
         else if (command === "launch") openLaunchDialog(null);
         else if (command === "resume-all") this.takeRequests(cx, { resumeAll: true });
         else if (REQUEST_COMMANDS.has(command)) this.takeRequests(cx);
@@ -158,6 +173,42 @@ export class CockpitWorker {
       this.syncToolsOn(machine, cx);
       this.readMachine(machine, cx);
     }
+  }
+
+  // This computer and every machine whose layout is ready (others show « hors ligne »).
+  readyMachineKeys() {
+    const ready = machines().filter((machine) => machine.layout === "ready").map((machine) => machineKey(machine.name));
+    return new Set(["", ...ready]);
+  }
+
+  readAllDisks(cx) {
+    for (const key of this.readyMachineKeys()) this.readDiskOn(machineOfKey(key), cx);
+  }
+
+  // At start every ready machine counts as returning; a machine still loading is read once ready.
+  readDisksOfReturningMachines(cx) {
+    const ready = this.readyMachineKeys();
+    for (const key of ready) if (!this.readyMachines.has(key)) this.readDiskOn(machineOfKey(key), cx);
+    this.readyMachines = ready;
+  }
+
+  /** One read at a time per machine; a failure keeps the last figures and says why. Never awaited by a command. */
+  readDiskOn(machine, cx) {
+    const key = machineKey(machine);
+    if (this.disksReading.has(key)) return;
+    this.disksReading.add(key);
+    cx.spawn(async () => {
+      try {
+        const space = await readDiskSpace(exec, machine);
+        this.disks[key] = { ...space, at: Date.now(), error: "" };
+      } catch (error) {
+        const last = this.disks[key];
+        this.disks[key] = { totalBytes: last?.totalBytes ?? null, freeBytes: last?.freeBytes ?? null, at: last?.at ?? null, error: error?.message ?? String(error) };
+      } finally {
+        this.disksReading.delete(key);
+      }
+      this.setIfChanged(DISKS_KEY, { ...this.disks });
+    });
   }
 
   readAll(cx) {

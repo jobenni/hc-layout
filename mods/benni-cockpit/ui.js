@@ -7,6 +7,7 @@ import { v_flex, h_flex, Scrollbar, Progress, ProgressTrack, ProgressIndicator }
 export const ICONS = {
   gauge: "mods/benni-cockpit/icons/gauge.svg",
   listChecks: "mods/benni-cockpit/icons/list-checks.svg",
+  hardDrive: "mods/benni-cockpit/icons/hard-drive.svg",
   close: "mods/workspace-chrome/x.svg",
   chevronRight: "mods/workspace-chrome/chevron-right.svg",
   chevronDown: "mods/workspace-chrome/chevron-down.svg",
@@ -30,9 +31,10 @@ export function countPill(count, t, tint = null) {
     .text_size(10).font_semibold().bg(tint ? tint + "26" : t.hover).text_color(tint ?? t.muted).child(String(count));
 }
 
-/** P1: a 28 px section title: label (11 semibold muted), a count pill, and a right-hand slot. */
-export function sectionTitle(label, t, { count = null, right = null } = {}) {
+/** P1: a 28 px section title: an optional 12 px icon, label (11 semibold muted), a count pill, and a right-hand slot. */
+export function sectionTitle(label, t, { count = null, right = null, icon = null } = {}) {
   return h_flex().h(28).flex_none().pl(SECTION_TITLE_INSET).pr(8).gap(7).items_center()
+    .when(Boolean(icon), (el) => el.child(svg(icon).size(12).flex_none().text_color(t.muted)))
     .child(div().flex_none().text_size(11).font_semibold().text_color(t.muted).child(label))
     .when(count !== null, (el) => el.child(countPill(count, t)))
     .when(Boolean(right), (el) => el.child(div().flex_1()).child(right));

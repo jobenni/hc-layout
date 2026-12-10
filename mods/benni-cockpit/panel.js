@@ -15,7 +15,9 @@ import { TasksSection } from "./tasks-section.js";
 import { findNode } from "./open-state.js";
 import { spaceMark } from "./space-mark.js";
 import { checkSample } from "./check-sample.js";
-import { AGENTS_KEY, HOOK_KEY, HOOK_DIALOG } from "./worker.js";
+import { AGENTS_KEY, HOOK_KEY, DISKS_KEY, HOOK_DIALOG } from "./worker.js";
+import { diskRows } from "./disk.js";
+import { disksSection } from "./disks-section.js";
 import { LAUNCHES_KEY, REQUESTS_KEY, machineIsReady } from "./launcher.js";
 import { tasksToResume, sessionTerminal } from "./task-operations.js";
 import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } from "./task-actions.js";
@@ -41,6 +43,7 @@ const CREATED_SHOWN_MS = 1200;
 const LINK_ROWS_SHOWN = 8;
 const LINK_ROW_HEIGHT = 30;
 const ORPHAN_LOOK_MS = 5000;
+const SKELETON_AFTER_MS = 300; // a first read shorter than this never pulses (design §2.4)
 
 const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
 const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
@@ -60,8 +63,9 @@ function storedList(name) {
 
 /**
  * The Cockpit column (layout block `cockpit`, role "panel"): a header with who waits, the Agents
- * section (at most 45 % of the card), then Tâches. It draws what the worker publishes (shared
- * "benni.cockpit.agents", "benni.cockpit.hook", "benni.machines.tasks") with Herdr's live agents,
+ * section (at most 45 % of the card), then Tâches, then the pinned Disques footer. It draws what the
+ * worker publishes (shared "benni.cockpit.agents", "benni.cockpit.hook", "benni.machines.tasks",
+ * "benni.cockpit.disks") with Herdr's live agents,
  * writes tasks.json for its own clicks through tasks-store.js, and never acts on mod commands.
  */
 export class CockpitPanel {
@@ -92,7 +96,9 @@ export class CockpitPanel {
     this.linkSearch.on("submit", (_e, cx) => this.linkHighlighted(cx));
     this.linkData = null; // what the open « Lier » list shows, for its keys
     this.withoutAgent = {}; // task key -> since when that running task has had no agent
+    this.startedAt = Date.now();
     if (checking()) return;
+    cx.timer.after(SKELETON_AFTER_MS, (cx) => cx.notify());
     // A running task without agent counts for « Tout reprendre » after 30 s: draw it then.
     cx.timer.every(ORPHAN_LOOK_MS, (cx) => {
       const now = Date.now();
@@ -123,6 +129,8 @@ export class CockpitPanel {
       terminals: liveTerminals,
       launches: shared(LAUNCHES_KEY) ?? {},
       requests: shared(REQUESTS_KEY) ?? {},
+      machines: machines(),
+      disks: shared(DISKS_KEY) ?? {},
     };
   }
 
@@ -681,7 +689,9 @@ export class CockpitPanel {
           if (height !== this.contentHeight) { this.contentHeight = height; cx.notify(); }
         })), { alwaysBar: content > listHeight })))
       .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
-      .child(this.tasks.render(checking() ? { ...tasksView, ...data.tasksView } : tasksView, t));
+      .child(this.tasks.render(checking() ? { ...tasksView, ...data.tasksView } : tasksView, t))
+      .child(div().h(1).mx(10).my(4).flex_none().bg(t.border))
+      .child(disksSection(diskRows({ machines: data.machines, disks: data.disks, now }), t, { pulse: checking() || now - this.startedAt >= SKELETON_AFTER_MS }));
   }
 }
 

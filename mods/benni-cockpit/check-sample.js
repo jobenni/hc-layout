@@ -43,6 +43,20 @@ export function checkSample(now) {
     // Rows drawn as hovered, so every status button is built: Pause (calm and armed), Relancer,
     // Reprendre, Nettoyer; and the rows that carry a Nettoyer card.
     hoveredTasks: ["|12", "|15", "|9", "|11"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),
+    ...sampleDisks(now),
+  };
+}
+
+// One Disques row in every state: green (read 12 min ago, so the title says how old), yellow,
+// red, failed, first read and offline.
+function sampleDisks(now) {
+  const read = (freeBytes, minutesAgo, error = "") => ({ totalBytes: 494e9, freeBytes, at: now - minutesAgo * 60000, error });
+  return {
+    machines: [
+      { name: null, layout: "ready" }, { name: "eve", layout: "ready" }, { name: "vps", layout: "ready" },
+      { name: "pc", layout: "ready" }, { name: "nas", layout: "loading" }, { name: "wsl", layout: "unavailable" },
+    ],
+    disks: { "": read(142e9, 12), eve: read(38e9, 1), vps: read(12e9, 1), pc: read(0, 1, "ni sh ni PowerShell ne répondent") },
   };
 }
 
