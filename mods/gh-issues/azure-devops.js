@@ -1,5 +1,4 @@
 import { exec } from "herdr";
-import { adoMergeState, adoThreads } from "./forge-shapes.js";
 
 const API = "api-version=7.1";
 const ADO_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
@@ -65,10 +64,6 @@ function authHeader(on, cwd) {
 }
 
 const segment = (name) => encodeURIComponent(name);
-const DESCRIPTION_LIMIT = 4000;
-// "2026-11-26T10:49:22.5416538Z ##[error]..." -> "##[error]..."
-const buildLogText = (line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\x1b\[[0-9;]*m/g, "");
-const buildIds = (checks) => [...new Set(checks.map((c) => /[?&]buildId=(\d+)/.exec(c.url ?? "")?.[1]).filter(Boolean))];
 const wiqlString = (text) => `'${text.replace(/'/g, "''")}'`;
 
 function checkName(policy) {
@@ -161,23 +156,13 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
 
   const pullRequestUrl = (id) => `${projectUrl}/_git/${segment(repo)}/pullrequest/${id}`;
 
-  async function readThreads(pr) {
-    const json = await request(`${repoApi}/pullRequests/${pr.pullRequestId}/threads?${API}`);
-    return adoThreads(json, pullRequestUrl(pr.pullRequestId));
-  }
-
-  // threads: the open review threads of an OPEN PR when asked for, null when not read or unreadable.
-  async function readPullRequestOf(branch, { withThreads = false } = {}) {
+  async function readPullRequestOf(branch) {
     const sourceRef = encodeURIComponent(`refs/heads/${branch}`);
     const json = await request(`${repoApi}/pullrequests?searchCriteria.sourceRefName=${sourceRef}&searchCriteria.status=all&$top=10&${API}`);
     const pr = json.value.find((p) => p.status === "active") ?? json.value[0];
     if (!pr) return null;
     const state = PR_STATE[pr.status] ?? "OPEN";
-    const isOpen = state === "OPEN";
-    const [checks, threads] = await Promise.all([
-      isOpen ? readChecks(pr).catch(() => []) : [],
-      isOpen && withThreads ? readThreads(pr).catch(() => null) : null,
-    ]);
+    const checks = state === "OPEN" ? await readChecks(pr).catch(() => []) : [];
     return {
       number: pr.pullRequestId,
       title: pr.title,
@@ -187,30 +172,11 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
       state,
       isDraft: Boolean(pr.isDraft),
       checks,
-      baseRefName: pr.targetRefName?.replace(/^refs\/heads\//, "") ?? null,
-      mergeState: adoMergeState(pr.mergeStatus),
-      threads,
     };
-  }
-
-  async function readFailedBuildLogs(buildId, lineCount) {
-    const buildApi = `${projectUrl}/_apis/build/builds/${buildId}`;
-    const [timeline, logList] = await Promise.all([request(`${buildApi}/timeline?${API}`), request(`${buildApi}/logs?${API}`)]);
-    const lineCounts = new Map(logList.value.map((log) => [log.id, log.lineCount ?? 0]));
-    const failedSteps = timeline.records.filter((r) => r.type === "Task" && r.result === "failed" && r.log?.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const logs = [];
-    for (const step of failedSteps) {
-      const startLine = Math.max(1, (lineCounts.get(step.log.id) ?? 0) - lineCount + 1);
-      const log = await request(`${buildApi}/logs/${step.log.id}?startLine=${startLine}&${API}`).catch(() => ({ value: [] }));
-      const lines = log.value.map(buildLogText).filter((l) => l.trim());
-      if (lines.length) logs.push(`${step.name}\n${lines.slice(-lineCount).join("\n")}`);
-    }
-    return logs;
   }
 
   return {
     name: "Azure DevOps",
-    readPullRequest: (branch) => readPullRequestOf(branch, { withThreads: true }),
     hasSingleAssignee: true,
     workPrompt: (issue) => `Traite le work item Azure DevOps ${issue.url}`,
 
@@ -236,32 +202,6 @@ export function azureDevOpsForge({ org, project, repo }, repoPath, on) {
       const unique = [...new Set(branches.filter(Boolean))];
       const found = await Promise.all(unique.map((branch) => readPullRequestOf(branch).catch(() => null)));
       return new Map(unique.map((branch, index) => [branch, found[index]]).filter(([, pr]) => pr));
-    },
-
-    async readIssue(number) {
-      const item = await request(`${projectUrl}/_apis/wit/workitems/${number}?fields=System.Title&${API}`);
-      return { title: item.fields["System.Title"], url: `${projectUrl}/_workitems/edit/${item.id}` };
-    },
-
-    // Into the repo's default branch, linked to the work item (the board shows it, completion can close it).
-    async createPullRequest({ branch, title, issueNumber, commits }) {
-      const { defaultBranch } = await request(`${repoApi}?${API}`);
-      await request(`${repoApi}/pullrequests?${API}`, {
-        method: "POST",
-        body: {
-          sourceRefName: `refs/heads/${branch}`,
-          targetRefName: defaultBranch,
-          title,
-          description: (commits ?? "").slice(0, DESCRIPTION_LIMIT),
-          workItemRefs: issueNumber ? [{ id: String(issueNumber) }] : [],
-        },
-      });
-    },
-
-    // The last lines of each failed build's failed steps.
-    async readFailedCheckLogs(failedChecks, lineCount) {
-      const logs = await Promise.all(buildIds(failedChecks).map((id) => readFailedBuildLogs(id, lineCount).catch(() => [])));
-      return logs.flat();
     },
 
     async readViewer() {

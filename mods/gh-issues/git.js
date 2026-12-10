@@ -13,12 +13,6 @@ export function issueBranchNumber(branch) {
   return match ? Number(match[1]) : null;
 }
 
-export function issueBranchName(issue) {
-  const slug = issue.title.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
-  return slug ? `issue-${issue.number}-${slug}` : `issue-${issue.number}`;
-}
-
 export async function readOriginUrl(repoPath, on) {
   const result = await exec("git", ["remote", "get-url", "origin"], { cwd: repoPath, on });
   return result.code === 0 ? result.stdout.trim() : "";
@@ -35,26 +29,6 @@ export async function readWorktrees(cwd, on) {
       isFolderMissing: lines.some((l) => l.startsWith("prunable")),
     };
   });
-}
-
-export async function defaultBaseRef(repoPath, on) {
-  let ref;
-  try { ref = (await runGit(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repoPath, on)).trim(); }
-  catch { return "HEAD"; }
-  try { await runGit(["fetch", "origin", ref.replace(/^origin\//, "")], repoPath, on); } catch {}
-  return ref;
-}
-
-export async function branchExists(repoPath, branch, on) {
-  const result = await exec("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: repoPath, on });
-  return result.code === 0;
-}
-
-export async function addWorktree(repoPath, path, branch, baseRef, on) {
-  const args = (await branchExists(repoPath, branch, on))
-    ? ["worktree", "add", path, branch]
-    : ["worktree", "add", "-b", branch, path, baseRef];
-  await runGit(args, repoPath, on);
 }
 
 export async function hasUncommittedChanges(worktreePath, on) {
