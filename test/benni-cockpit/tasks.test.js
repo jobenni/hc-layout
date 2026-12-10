@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyTasks, createTask, transition, placeOnTop, sortGroup, moveInGroup, migrateTasks, archiveSplit, ARCHIVE_PAST_CHARS } from "../../mods/benni-cockpit/tasks.js";
+import { emptyTasks, createTask, transition, placeOnTop, sortGroup, moveInGroup, migrateTasks, archiveSplit, ARCHIVE_PAST_CHARS, changeOneTask } from "../../mods/benni-cockpit/tasks.js";
 
 const NOW = "2026-12-10T14:00:00.000Z";
 
@@ -137,4 +137,14 @@ test("past 800 KiB, closed tasks older than a year leave for the archive; the re
 test("under 800 KiB nothing is archived", () => {
   const file = { version: 1, tasks: [{ id: 1, status: "closed", updatedAt: "2020-01-01T00:00:00.000Z" }] };
   assert.equal(archiveSplit(file, "2026-12-10T12:00:00.000Z"), null);
+});
+
+test("changing one task gives it back as written, or no task when the file no longer holds it", () => {
+  const { file } = createTask(emptyTasks(), { title: "Bench", order: 0, now: "2026-12-10T10:00:00Z" });
+  const changed = changeOneTask(file, 1, (task) => ({ ...task, title: "Bench du parseur" }));
+  assert.equal(changed.task.title, "Bench du parseur");
+  assert.equal(changed.file.tasks[0].title, "Bench du parseur");
+  const gone = changeOneTask(emptyTasks(), 1, (task) => ({ ...task, title: "x" }));
+  assert.equal(gone.task, null);
+  assert.deepEqual(gone.file, emptyTasks());
 });

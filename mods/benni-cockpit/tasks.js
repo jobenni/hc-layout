@@ -35,6 +35,17 @@ export function createTask(file, { title, brief = "", status = "todo", project =
   return { file: { ...file, tasks: [...file.tasks, task] }, task };
 }
 
+/** { file, task }: `change(task, file)` applied to task `id`; task is null (and the file unchanged) when the file holds no such task. */
+export function changeOneTask(file, id, change) {
+  let task = null;
+  const tasks = file.tasks.map((candidate) => {
+    if (candidate.id !== id) return candidate;
+    task = change(candidate, file);
+    return task;
+  });
+  return { file: task ? { ...file, tasks } : file, task };
+}
+
 // For each action: the statuses it accepts, the status it gives (null: unchanged), its French verb.
 const ACTIONS = {
   toIdea: { from: ["todo", "paused", "closed"], to: "idea", verb: "passer en idée" },

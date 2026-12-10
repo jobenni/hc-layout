@@ -6,7 +6,7 @@ import { agents, spaces, terminals, machines, shared, setShared, notify, run, ex
 import { machineOfKey, machineHome } from "./machine-files.js";
 import { bareTerminal } from "./cockpit-model.js";
 import { tasksCache, changeTasks } from "./tasks-store.js";
-import { createTask, transition, canApply } from "./tasks.js";
+import { createTask, transition, canApply, changeOneTask } from "./tasks.js";
 import { topOfGroup } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, taskKey } from "./task-links.js";
 import { repoOn, titleFromBrief, branchFromTitle, uniqueBranch, isValidBranchName, folderIn, adHocProject } from "./projects.js";
@@ -147,17 +147,17 @@ export class Launcher {
     return task;
   }
 
-  /** Writes `change(task, file)` to the task's tasks.json read fresh; returns the task as written. */
+  /**
+   * Writes `change(task, file)` to the task's tasks.json read fresh; returns the task as written
+   * there, never as changed in the cache first, so a task deleted from the file is introuvable.
+   */
   async writeTask(machineKey, taskId, change) {
     let written = null;
-    await changeTasks(machineOfKey(machineKey), (file) => ({
-      ...file,
-      tasks: file.tasks.map((task) => {
-        if (task.id !== taskId) return task;
-        written = change(task, file);
-        return written;
-      }),
-    }), nowIso());
+    await changeTasks(machineOfKey(machineKey), (file) => {
+      const changed = changeOneTask(file, taskId, change);
+      written = changed.task;
+      return changed.file;
+    }, nowIso());
     if (!written) throw new Error(`la tâche ${taskId} est introuvable.`);
     return written;
   }
