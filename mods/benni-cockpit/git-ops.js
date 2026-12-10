@@ -51,6 +51,11 @@ export async function addWorktree(repoPath, path, branch, baseRef, on) {
   await runGit(args, repoPath, on, WORKTREE_ADD_TIMEOUT_MS);
 }
 
+/** Forgets the worktrees whose folder is gone (git then accepts a new worktree at their path). */
+export async function pruneWorktrees(mainPath, on) {
+  await runGit(["worktree", "prune"], mainPath, on);
+}
+
 /** checkoutOf for the checkout holding `folder`: { root, main, linked }. */
 export async function checkout(folder, on) {
   return checkoutOf(await runGit(REV_PARSE_CHECKOUT, folder, on));

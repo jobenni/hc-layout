@@ -18,7 +18,7 @@ import {
 } from "./task-operations.js";
 import { parsePorcelain } from "./porcelain.js";
 import {
-  resolveBaseRef, localBranches, addWorktree, checkout, currentBranch, porcelain, removeWorktree, folderExists,
+  resolveBaseRef, localBranches, addWorktree, pruneWorktrees, checkout, currentBranch, porcelain, removeWorktree, folderExists,
 } from "./git-ops.js";
 
 export const REQUESTS_KEY = "benni.cockpit.requests";
@@ -35,7 +35,7 @@ export const machineIsReady = (machine) => {
   return entry ? entry.layout === "ready" : machine === null;
 };
 
-const offlineText = (machine) => `${machine} est hors ligne`;
+const offlineText = (machine) => `${machine ?? "cet ordinateur"} est hors ligne`;
 /** Throws transition's French reason when `action` does not apply to the task's status. */
 const refuseUnless = (task, action) => {
   if (!canApply(task, action)) transition(task, action, new Date().toISOString());
@@ -219,9 +219,10 @@ export class Launcher {
         }, nowIso());
         entry = this.publish({ ...this.step(entry, "task", "done", { taskId: task.id }), taskId: task.id, title: task.title });
       }
-      key = taskKey(machineKey, task.id);
-      if (this.busy.has(key)) throw new Error("une autre opération est en cours sur cette tâche.");
-      this.busy.add(key);
+      const candidateKey = taskKey(machineKey, task.id);
+      if (this.busy.has(candidateKey)) throw new Error("une autre opération est en cours sur cette tâche.");
+      this.busy.add(candidateKey);
+      key = candidateKey;
 
       let folder;
       let branch;
@@ -251,7 +252,10 @@ export class Launcher {
         branch = await currentBranch(folder, machine);
         entry = this.publish({ ...entry, steps: entry.steps.filter((step) => step.key !== "worktree") });
       }
-      await this.writeTask(machineKey, task.id, (current) => ({ ...current, branch, folder, updatedAt: nowIso() }));
+      const brief = existing && String(request.brief ?? "").trim() ? String(request.brief).trim() : null;
+      task = await this.writeTask(machineKey, task.id, (current) => ({
+        ...current, project: project.id, ...(brief ? { brief } : {}), branch, folder, updatedAt: nowIso(),
+      }));
 
       const sessionId = randomUuid();
       const context = await readContext(projectsMachine, project.id);
@@ -339,18 +343,19 @@ export class Launcher {
       const machine = machineOfKey(machineKey);
       refuseUnless(task, "resume");
       if (this.agentOf(machineKey, task)) throw new Error("son agent tourne déjà.");
+      const projectsMachine = machineOfKey(request.projectsMachine ?? "");
       let folder = task.folder;
       let mode = resumeMode(task, Boolean(folder) && await folderExists(folder, machine));
-      let project = null;
-      if (task.project) project = (await readProjects(machineOfKey(request.projectsMachine ?? ""))).projects.find((candidate) => candidate.id === task.project) ?? null;
       if (mode.mode === "gone") {
         if (!request.recreate) throw new Error(mode.error);
-        folder = await this.recreateWorktree(project, machineKey, task);
+        folder = await this.recreateWorktree(await this.projectOf(projectsMachine, task, { strict: true }), machineKey, task);
         mode = resumeMode({ ...task, folder }, true);
       }
       const relaunch = mode.mode === "relaunch";
       const sessionId = task.sessionId || randomUuid();
-      const context = relaunch && project ? await readContext(machineOfKey(request.projectsMachine ?? ""), project.id) : "";
+      // A new conversation gets its project's context when the project can be read; without it, the brief alone.
+      const project = relaunch ? await this.projectOf(projectsMachine, task, { strict: false }) : null;
+      const context = project ? await readContext(projectsMachine, project.id).catch(() => "") : "";
       const written = await this.writeTask(machineKey, task.id, (current, file) => ({
         ...transition(current, "resume", nowIso(), { topOrder: topOfGroup(tasksCache(), machineKey, file, "running") }),
         sessionId, folder,
@@ -371,6 +376,17 @@ export class Launcher {
     });
   }
 
+  /** The task's project, or null when it has none; unreadable projects throw when `strict`, else give null. */
+  async projectOf(projectsMachine, task, { strict }) {
+    if (!task.project) return null;
+    try {
+      return (await readProjects(projectsMachine)).projects.find((candidate) => candidate.id === task.project) ?? null;
+    } catch (error) {
+      if (strict) throw error;
+      return null;
+    }
+  }
+
   /** « Recréer depuis la branche »: the task's worktree again, at the place its project gives it. */
   async recreateWorktree(project, machineKey, task) {
     const machine = machineOfKey(machineKey);
@@ -378,6 +394,8 @@ export class Launcher {
     const repo = repoOn(project, machineKey);
     if (repo.error) throw new Error(repo.error);
     const main = (await checkout(repo.path, machine)).main;
+    // A folder deleted by hand is still a worktree in git's eyes until pruned.
+    await pruneWorktrees(main, machine);
     const root = worktreeFolder(await worktreesDirectory(machine), repoNameOf(main), task.branch);
     await addWorktree(main, root, task.branch, await resolveBaseRef(main, project.baseRef, machine), machine);
     return folderIn(root, project.subfolder);
@@ -399,7 +417,12 @@ export class Launcher {
 
   async resumeEach(request) {
     const readyMachines = new Set(Object.keys(tasksCache()).filter((key) => machineIsReady(machineOfKey(key))));
+    // Linked agents, and agents not linked yet whose terminal runs the task's session.
+    const liveTerminals = terminals();
     const linkedKeys = new Set(Object.keys(this.links().byTask));
+    for (const [machine, tasks] of Object.entries(tasksByMachine(tasksCache()))) {
+      for (const task of tasks) if (task.sessionId && sessionTerminal(liveTerminals, task.sessionId)) linkedKeys.add(taskKey(machine, task.id));
+    }
     const list = tasksToResume(tasksByMachine(tasksCache()), { linkedKeys, busyKeys: this.busy, readyMachines });
     let entry = this.publish(startProgress({ id: request.id, kind: "resume-all" }, ["resume-all"], Date.now()));
     const failures = [];
@@ -426,7 +449,13 @@ export class Launcher {
       refuseUnless(task, "close");
       entry = this.step(entry, "check", "running", {});
       if (!task.folder || !(await folderExists(task.folder, machine))) throw new Error(`le dossier ${task.folder || "de la tâche"} n'existe plus.`);
-      const found = await checkout(task.folder, machine);
+      const project = await this.projectOf(machineOfKey(request.projectsMachine ?? ""), task, { strict: false });
+      const found = await checkout(task.folder, machine).catch(() => null);
+      // Not a git checkout, or a project worked in place: nothing to remove.
+      if (!found || project?.worktree === false) {
+        this.done(this.step(entry, "check", "done", {}), { outcome: "in-place", worktree: task.folder, branch: task.branch, files: [], fileCount: 0 });
+        return true;
+      }
       const files = parsePorcelain(await porcelain(found.root, machine));
       const { outcome, force } = cleanOutcome({ linked: found.linked, files, force: !checkOnly && Boolean(request.force) });
       const result = {
