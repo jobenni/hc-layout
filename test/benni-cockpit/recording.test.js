@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   startRecording, stopRecording, nextToTranscribe, startTranscription, transcribed, drafted, validate, writeFailed, retry, sent, markSent,
   transcriptionFailed, draftFailed, recordingEnded, transcribeCaptured, abandon, captureStarted, afterRestart, chainsSignal, writeKey, chainNotice,
-  writeStarted,
+  writeStarted, writeAwaitsApproval,
 } from "../../mods/benni-cockpit/recording.js";
 
 const MEETING = { meetingId: "ev-0000000000000001", outlookId: "o1", title: "Point hebdo", start: "2026-12-10T13:00:00.000Z", end: "2026-12-10T13:45:00.000Z" };
@@ -125,6 +125,18 @@ test("the write's session terminal is let go when the write fails or lands", () 
   assert.equal(writeFailed(writing, "c1", "x")[0].terminal, null);
   assert.equal(sent(writing, "c1", { notesExisted: false }).chain.terminal, null);
   assert.throws(() => writeStarted(readyChain(), "c1", { terminal: "t7", sessionId: "s1" }, T0), /Étape impossible/);
+});
+
+test("a write waiting for Johan's approval says so until it fails or starts again", () => {
+  const waiting = writeAwaitsApproval(writeStarted(validate(readyChain(), "c1"), "c1", { terminal: "t7", sessionId: "s1" }, T0), "c1");
+  assert.deepEqual([waiting[0].state, waiting[0].awaitingApproval], ["sending", true]);
+  const failed = writeFailed(waiting, "c1", "x");
+  assert.equal(failed[0].awaitingApproval, false);
+  assert.equal(retry([{ ...failed[0], awaitingApproval: true }], "c1", T0)[0].awaitingApproval, false);
+  assert.equal(afterRestart(waiting, new Set())[0].awaitingApproval, false);
+  const again = writeStarted(retry(failed, "c1", T0), "c1", { terminal: "t8", sessionId: "s2" }, T0);
+  assert.equal(again[0].awaitingApproval, false);
+  assert.throws(() => writeAwaitsApproval(readyChain(), "c1"), /Étape impossible/);
 });
 
 test("the tab bar's signal lists each chain's id, state, meeting title and start", () => {

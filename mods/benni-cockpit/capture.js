@@ -97,13 +97,20 @@ export function runAddressOf(stdout) {
 /** An agent's status word (idle, working, done, blocked, error): hc gives it bare or in a report. */
 const statusWordOf = (status) => (typeof status === "string" ? status : typeof status?.state === "string" ? status.state : null);
 
-/** { live, exitCode, reason, status, turn } from `hc get --json` (Terminal), or null when unreadable. */
+/** The permission an agent asks for, as its status report words it (kind "permission"), else null. */
+const permissionAskedOf = (status) => (status?.kind === "permission" && typeof status.msg === "string" ? status.msg : null);
+
+/**
+ * { live, exitCode, reason, status, turn, permissionAsked } from `hc get --json` (Terminal), or null
+ * when unreadable.
+ */
 export function terminalOutcomeOf(stdout) {
   const terminal = firstJsonLine(stdout);
   if (!terminal || typeof terminal.state !== "string") return null;
   return {
     live: terminal.state === "live", exitCode: terminal.exit_code ?? null, reason: terminal.reason ?? null,
     status: statusWordOf(terminal.status), turn: Number.isInteger(terminal.turn) ? terminal.turn : 0,
+    permissionAsked: permissionAskedOf(terminal.status),
   };
 }
 

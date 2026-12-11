@@ -7,7 +7,7 @@
 // shared("benni.cockpit.recording") and shared("benni.cockpit.agenda"). Neither ever holds a
 // transcript or a fiche: those stay in the chain's folder.
 
-import { hc, exec, readTextFile, writeTextFile, appHome, home, shared, setShared, notify, window } from "herdr";
+import { hc, exec, readTextFile, writeTextFile, appHome, home, shared, setShared, notify, window, run } from "herdr";
 import { agendaPrompt, parseAgenda, parisDay, agendaAfterRestart, AGENDA_TOOLS } from "./agenda.js";
 import { claudePrintCommand, printedResult } from "./claude-print.js";
 import {
@@ -18,7 +18,7 @@ import { consigneOf, fichePrompt, ficheText, writePrompt, parseWriteResult, WRIT
 import { writeSessionRunArgs, writeSessionVerdict, writeSessionForgetCommand } from "./claude-session.js";
 import {
   startRecording, captureStarted, stopRecording, recordingEnded, transcribeCaptured, nextToTranscribe, startTranscription,
-  transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, writeStarted, retry, markSent, abandon, afterRestart,
+  transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, writeStarted, writeAwaitsApproval, retry, markSent, abandon, afterRestart,
   chainsSignal, writeKey, chainNotice,
 } from "./recording.js";
 import { CHAIN_FILES, RECORDINGS_FOLDER, chainFolder, chainFile, prepareChainFolder, deleteAudio, deleteChainFiles, leftoverChains } from "./recording-files.js";
@@ -118,6 +118,7 @@ export class Recorder {
     this.startingTranscription = false;
     this.unreadableLooks = new Map(); // chain id -> hc get failures in a row
     this.writing = new Set();
+    this.approvalShown = new Set(); // write session ids whose db_write question was shown to Johan
     this.watching = false;
     this.readingAgenda = false;
   }
@@ -506,7 +507,11 @@ export class Recorder {
     const root = recordingsRoot();
     const resultText = await readTextFile(chainFile(root, chain.id, CHAIN_FILES.writeResult)).catch(() => null);
     const screen = outcome.status === "blocked" ? await terminalOutput(chain.terminal) : "";
-    const verdict = writeSessionVerdict({ outcome, resultText, screen, startedAt: chain.writeStartedAt ?? Date.now(), now: Date.now() });
+    const verdict = writeSessionVerdict({ outcome, resultText, screen, key: writeKey(chain), startedAt: chain.writeStartedAt ?? Date.now(), now: Date.now() });
+    if (verdict.kind === "awaiting") {
+      this.showWriteApproval(chain);
+      return;
+    }
     if (verdict.kind === "pending") return;
     if (!(await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome))) return;
     await forgetWriteSession(chain.writeSessionId);
@@ -526,6 +531,22 @@ export class Recorder {
     this.publish();
     await deleteChainFiles(shellFiles, root, chain.id).catch((error) => console.log(`benni-cockpit: fichiers de l'enregistrement : ${messageOf(error)}`));
     notify(chainNotice("sent", ended.chain));
+  }
+
+  /**
+   * Once per write session, even after a restart: the fiche window closes (awaitingApproval) and
+   * the session's terminal opens in a peek over the tab, where Johan answers db_write's question.
+   */
+  showWriteApproval(chain) {
+    if (this.approvalShown.has(chain.writeSessionId)) return;
+    this.approvalShown.add(chain.writeSessionId);
+    this.change((chains) => writeAwaitsApproval(chains, chain.id));
+    try {
+      run("terminal.peek", { terminal: chain.terminal });
+    } catch (error) {
+      console.log(`benni-cockpit: terminal de l'envoi : ${messageOf(error)}`);
+    }
+    this.toast("approve-write", chain.id);
   }
 
   toast(kind, chainId) {

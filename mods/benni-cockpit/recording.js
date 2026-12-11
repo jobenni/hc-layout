@@ -67,11 +67,16 @@ export const validate = (chains, id) => move(chains, id, ["ready"], () => ({ sta
  * landed, so Réessayer sends the same key again.
  */
 export const writeFailed = (chains, id, reason, { refused = false } = {}) => move(chains, id, ["sending"], (chain) => ({
-  state: "failed", terminal: null, error: reason, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
+  state: "failed", terminal: null, error: reason, awaitingApproval: false, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
 }));
 
 /** The write's Claude session `sessionId` runs in terminal `terminal` since `now`. */
-export const writeStarted = (chains, id, { terminal, sessionId }, now) => move(chains, id, ["sending"], () => ({ terminal, writeSessionId: sessionId, writeStartedAt: now }));
+export const writeStarted = (chains, id, { terminal, sessionId }, now) => move(chains, id, ["sending"], () => ({
+  terminal, writeSessionId: sessionId, writeStartedAt: now, awaitingApproval: false,
+}));
+
+/** The write's session waits for Johan to approve db_write in its terminal: the fiche window gives way to it. */
+export const writeAwaitsApproval = (chains, id) => move(chains, id, ["sending"], () => ({ awaitingApproval: true }));
 
 /**
  * db_write's idempotencyKey for the chain's write: the same until a write is refused, so a write
@@ -96,7 +101,7 @@ export const markSent = (chains, id) => without(move(chains, id, ["failed"], () 
 const RETRIES = {
   "transcription-failed": (now) => ({ state: "queued", queuedAt: now }),
   "draft-failed": () => ({ state: "drafting" }),
-  failed: () => ({ state: "sending" }),
+  failed: () => ({ state: "sending", awaitingApproval: false }),
 };
 
 /** Réessayer: a failed transcription queues again, a failed draft or write runs again. */
@@ -138,7 +143,7 @@ export function afterRestart(chains, liveTerminals) {
     const alive = chain.terminal && liveTerminals.has(chain.terminal);
     if (chain.state === "recording" && !alive) return { ...chain, state: "interrupted", terminal: null, recordedMs: null, error: RESTARTED_WHILE_RECORDING };
     if (chain.state === "transcribing" && !alive) return { ...chain, state: "queued", terminal: null };
-    if (chain.state === "sending" && !alive) return { ...chain, state: "failed", terminal: null, error: RESTARTED_WHILE_SENDING };
+    if (chain.state === "sending" && !alive) return { ...chain, state: "failed", terminal: null, awaitingApproval: false, error: RESTARTED_WHILE_SENDING };
     return chain;
   });
 }
@@ -152,6 +157,7 @@ const REVIEW = { name: "benni-cockpit.review" };
 
 const NOTICES = {
   ready: (chain) => ({ title: "Fiche prête à relire", body: `${chain.meeting.title} · ${parisClock(chain.meeting.start)}`, level: "info", action: REVIEW }),
+  "approve-write": (chain) => ({ title: "Confirme l'écriture de la fiche", body: `${chain.meeting.title} · réponds « Yes » dans le terminal ouvert`, level: "info" }),
   sent: (chain) => ({ title: "Fiche envoyée dans l'artefact", body: `${chain.meeting.title} · transcript supprimé`, level: "success" }),
   "write-failed": (chain) => ({ title: "Fiche non envoyée", body: `${chain.error} · clique pour réessayer`, level: "error", action: REVIEW }),
   "transcription-failed": (chain) => ({ title: "Transcription impossible", body: chain.error, level: "error", action: REVIEW }),

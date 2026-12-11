@@ -129,8 +129,10 @@ export class FicheWindow {
     closeOverlay(props().overlay);
   }
 
+  // Also gives way to the write's terminal, where Johan approves db_write (Recorder.showWriteApproval).
   closeOnceSent() {
-    if (this.validated && !this.chain()) this.closeWindow();
+    const chain = this.chain();
+    if (this.validated && (!chain || chain.awaitingApproval)) this.closeWindow();
   }
 
   // The editor gives way before the last save, so what is sent is what was on screen.
