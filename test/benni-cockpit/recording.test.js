@@ -113,18 +113,18 @@ test("after a restart, a capture or transcription whose terminal still lives goe
 });
 
 test("a write whose Claude session still lives goes on after a restart; one whose session is gone fails, its terminal let go", () => {
-  const writing = writeStarted(validate(readyChain(), "c1"), "c1", "t7");
-  assert.deepEqual([writing[0].state, writing[0].terminal], ["sending", "t7"]);
+  const writing = writeStarted(validate(readyChain(), "c1"), "c1", { terminal: "t7", sessionId: "s1" }, T0);
+  assert.deepEqual([writing[0].state, writing[0].terminal, writing[0].writeSessionId, writing[0].writeStartedAt], ["sending", "t7", "s1", T0]);
   assert.deepEqual(afterRestart(writing, new Set(["t7"])), writing);
   const gone = afterRestart(writing, new Set());
   assert.deepEqual([gone[0].state, gone[0].terminal], ["failed", null]);
 });
 
 test("the write's session terminal is let go when the write fails or lands", () => {
-  const writing = writeStarted(validate(readyChain(), "c1"), "c1", "t7");
+  const writing = writeStarted(validate(readyChain(), "c1"), "c1", { terminal: "t7", sessionId: "s1" }, T0);
   assert.equal(writeFailed(writing, "c1", "x")[0].terminal, null);
   assert.equal(sent(writing, "c1", { notesExisted: false }).chain.terminal, null);
-  assert.throws(() => writeStarted(readyChain(), "c1", "t7"), /Étape impossible/);
+  assert.throws(() => writeStarted(readyChain(), "c1", { terminal: "t7", sessionId: "s1" }, T0), /Étape impossible/);
 });
 
 test("the tab bar's signal lists each chain's id, state, meeting title and start", () => {

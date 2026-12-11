@@ -3,22 +3,30 @@
 // the text of its `--output-format json` answer.
 // Plain values in and out.
 
+/**
+ * The recording's Claude: Johan's fish function cc-synovo (keychain unlocked, the Synovo account's
+ * config dir), with the arguments after `--` passed on untouched.
+ */
+export const RECORDING_CLAUDE = ["fish", "-c", "cc-synovo $argv", "--"];
+
+/** cc-synovo's CLAUDE_CONFIG_DIR, under the home folder. */
+export const RECORDING_CLAUDE_CONFIG_DIR = ".claude-synovo";
+
 // Tools no step needs: nothing it runs may change a file or run a command.
 const NEVER_ALLOWED = ["Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"];
 
 /**
  * [program, args] for exec: `claude -p --output-format json` without HC_TERMINAL_ID (the
  * SessionStart hook then prints nothing), saved as no session (what it reads stays out of Claude's
- * projects folder), in dontAsk mode so that only `allowedTools` may run, CLAUDE_CONFIG_DIR when
- * `configDir` is given, and the prompt after `--`. With no tool allowed it gets none at all: no
+ * projects folder), in dontAsk mode so that only `allowedTools` may run, through RECORDING_CLAUDE,
+ * and the prompt after `--`. With no tool allowed it gets none at all: no
  * built-in tool and no MCP server. `stdinFile` is fed to claude's stdin by sh, so a long
  * transcript never goes through the arguments.
  */
-export function claudePrintCommand({ prompt, allowedTools = [], configDir = null, stdinFile = null }) {
+export function claudePrintCommand({ prompt, allowedTools = [], stdinFile = null }) {
   const envArgs = [
     "-u", "HC_TERMINAL_ID",
-    ...(configDir ? [`CLAUDE_CONFIG_DIR=${configDir}`] : []),
-    "claude", "-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk",
+    ...RECORDING_CLAUDE, "-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk",
     ...(allowedTools.length > 0 ? ["--allowedTools", ...allowedTools] : ["--tools", "", "--strict-mcp-config"]),
     "--disallowedTools", ...NEVER_ALLOWED,
     "--", prompt,

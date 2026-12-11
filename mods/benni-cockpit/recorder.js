@@ -15,7 +15,7 @@ import {
   terminalOutcomeOf, failureLineOf, keptAtRestart, forgetCommands, killLeftNothingRunning,
 } from "./capture.js";
 import { consigneOf, fichePrompt, ficheText, writePrompt, parseWriteResult, WRITE_TOOLS, COCKPIT_ARTIFACT } from "./fiche.js";
-import { writeSessionRunArgs, writeSessionVerdict } from "./claude-session.js";
+import { writeSessionRunArgs, writeSessionVerdict, writeSessionForgetCommand } from "./claude-session.js";
 import {
   startRecording, captureStarted, stopRecording, recordingEnded, transcribeCaptured, nextToTranscribe, startTranscription,
   transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, writeStarted, retry, markSent, abandon, afterRestart,
@@ -82,6 +82,17 @@ async function forgetTerminal(address, outcome) {
     if (args[0] === "kill" && !killLeftNothingRunning(result)) return false;
   }
   return true;
+}
+
+/** Erases a finished write session's conversation from cc-synovo's config; a failure is only logged. */
+async function forgetWriteSession(sessionId) {
+  if (!sessionId) return;
+  try {
+    const [program, args] = writeSessionForgetCommand(home(), sessionId);
+    await checked(exec(program, args, { timeout: QUICK_TIMEOUT_MS }), "effacement de la conversation");
+  } catch (error) {
+    console.log(`benni-cockpit: conversation de l'envoi ${sessionId} : ${messageOf(error)}`);
+  }
 }
 
 /** Whether the terminal still runs after up to `seconds` one-second looks. */
@@ -167,6 +178,9 @@ export class Recorder {
       else await forgetTerminal(chain.terminal, outcome);
     }
     this.chains = afterRestart(this.chains, live);
+    for (const chain of this.chains) {
+      if (chain.writeSessionId && chain.state !== "sending") await forgetWriteSession(chain.writeSessionId);
+    }
     try {
       this.leftovers = await leftoverChains(shellFiles, recordingsRoot(), new Set(this.chains.map((chain) => chain.id)));
     } catch (error) {
@@ -217,7 +231,7 @@ export class Recorder {
     setShared(AGENDA_KEY, { day, meetings: kept, state: "reading", error: "", at: before?.at ?? null });
     try {
       const config = await this.config();
-      const [program, args] = claudePrintCommand({ prompt: agendaPrompt(day), allowedTools: AGENDA_TOOLS, configDir: config.claudeConfigDir });
+      const [program, args] = claudePrintCommand({ prompt: agendaPrompt(day), allowedTools: AGENDA_TOOLS });
       const answer = printedResult(await exec(program, args, { cwd: appHome(), timeout: CLAUDE_TIMEOUT_MS }));
       setShared(AGENDA_KEY, { day, meetings: parseAgenda(answer, day), state: "ready", error: "", at: Date.now() });
     } catch (error) {
@@ -441,7 +455,6 @@ export class Recorder {
       const consigne = consigneOf(await readTextFile(benniFile("fiche.md")));
       const [program, args] = claudePrintCommand({
         prompt: fichePrompt({ consigne: consigne.text, meeting: chain.meeting, recordedMs: chain.recordedMs }),
-        configDir: config.claudeConfigDir,
         stdinFile: chainFile(root, chainId, CHAIN_FILES.transcript),
       });
       const fiche = ficheText(printedResult(await exec(program, args, { cwd: chainFolder(root, chainId), timeout: CLAUDE_TIMEOUT_MS })));
@@ -474,9 +487,12 @@ export class Recorder {
         slug: config.artifact ?? COCKPIT_ARTIFACT, meeting: chain.meeting, now: new Date().toISOString(), key: writeKey(chain),
         draftPath: chainFile(root, chainId, CHAIN_FILES.draft), resultPath,
       });
-      const started = await hc(writeSessionRunArgs({ prompt, folder: chainFolder(root, chainId), id: chainId, tools: WRITE_TOOLS, configDir: config.claudeConfigDir }));
+      const sessionId = randomUuid();
+      const started = await hc(writeSessionRunArgs({ prompt, folder: chainFolder(root, chainId), id: chainId, sessionId, tools: WRITE_TOOLS }));
       const address = runAddressOf(started.stdout);
-      if (!this.change((chains) => writeStarted(chains, chainId, address, Date.now()))) await forgetTerminal(address, null);
+      if (!this.change((chains) => writeStarted(chains, chainId, { terminal: address, sessionId }, Date.now()))) {
+        if (await forgetTerminal(address, null)) await forgetWriteSession(sessionId);
+      }
     } catch (error) {
       if (this.change((chains) => writeFailed(chains, chainId, messageOf(error)))) this.toast("write-failed", chainId);
     } finally {
@@ -493,6 +509,7 @@ export class Recorder {
     const verdict = writeSessionVerdict({ outcome, resultText, screen, startedAt: chain.writeStartedAt ?? Date.now(), now: Date.now() });
     if (verdict.kind === "pending") return;
     if (!(await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome))) return;
+    await forgetWriteSession(chain.writeSessionId);
     if (verdict.kind === "failed") {
       if (this.change((chains) => writeFailed(chains, chain.id, verdict.reason))) this.toast("write-failed", chain.id);
       return;

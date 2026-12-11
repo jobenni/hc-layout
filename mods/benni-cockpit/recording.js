@@ -5,7 +5,8 @@
 // French reason when it does not apply.
 //
 // A chain: { id, meeting, source ("presentiel" | "teams"), state, startedAt, recordedMs, queuedAt,
-//   terminal (address of its capture, transcription or write session terminal), writeStartedAt, audioDeleted, notesExisted,
+//   terminal (address of its capture, transcription or write session terminal), writeSessionId, writeStartedAt, audioDeleted,
+//   notesExisted,
 //   writeAttempt (failed writes so far), error }.
 // States: recording → queued → transcribing → drafting → ready → sending, then the chain is gone.
 //   interrupted: the capture ended on its own, its audio kept until Johan transcribes or abandons;
@@ -69,8 +70,8 @@ export const writeFailed = (chains, id, reason, { refused = false } = {}) => mov
   state: "failed", terminal: null, error: reason, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
 }));
 
-/** The write's Claude session runs in terminal `terminal` since `now`. */
-export const writeStarted = (chains, id, terminal, now) => move(chains, id, ["sending"], () => ({ terminal, writeStartedAt: now }));
+/** The write's Claude session `sessionId` runs in terminal `terminal` since `now`. */
+export const writeStarted = (chains, id, { terminal, sessionId }, now) => move(chains, id, ["sending"], () => ({ terminal, writeSessionId: sessionId, writeStartedAt: now }));
 
 /**
  * db_write's idempotencyKey for the chain's write: the same until a write is refused, so a write

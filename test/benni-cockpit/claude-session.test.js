@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeSessionRunArgs, writeSessionVerdict, TRUST_NEEDED, WRITE_SESSION_TIMEOUT_MS } from "../../mods/benni-cockpit/claude-session.js";
+import { writeSessionRunArgs, writeSessionVerdict, writeSessionForgetCommand, TRUST_NEEDED, WRITE_SESSION_TIMEOUT_MS } from "../../mods/benni-cockpit/claude-session.js";
 
 const FOLDER = "/Users/someone/.config/herdr-app/cockpit-recordings/c1";
-const run = (extra = {}) => writeSessionRunArgs({ prompt: "Écris", folder: FOLDER, id: "c1", tools: ["ToolSearch", "mcp__claude-artifacts__db_write"], ...extra });
+const SESSION = "0b6f3c2e-8d4a-4f1e-9c7b-2a5d6e8f1a3c";
+const run = (extra = {}) => writeSessionRunArgs({ prompt: "Écris", folder: FOLDER, id: "c1", sessionId: SESSION, tools: ["ToolSearch", "mcp__claude-artifacts__db_write"], ...extra });
 const afterDash = (args) => args.slice(args.indexOf("--") + 1);
 
 test("the write runs an interactive claude, never claude -p, in a background hc terminal of the chain's folder", () => {
@@ -13,9 +14,9 @@ test("the write runs an interactive claude, never claude -p, in a background hc 
   assert.equal(args[args.indexOf("--cwd") + 1], FOLDER);
   assert.equal(args[args.indexOf("--label") + 1], "cockpit.write=c1");
   const command = afterDash(args);
-  assert.deepEqual(command.slice(0, 3), ["env", "-u", "HC_TERMINAL_ID"]);
-  assert.ok(command.includes("claude"));
+  assert.deepEqual(command.slice(0, 7), ["env", "-u", "HC_TERMINAL_ID", "fish", "-c", "cc-synovo $argv", "--"]);
   assert.ok(!command.includes("-p") && !command.includes("--print"));
+  assert.equal(command[command.indexOf("--session-id") + 1], SESSION);
   assert.equal(command.at(-1), "Écris");
 });
 
@@ -32,10 +33,19 @@ test("only the tools named run, plus reading the fiche and writing the result fi
   assert.ok(!denied.includes("Write") && !denied.includes("Edit"), "a bare Write or Edit would take the result file away");
 });
 
-test("a Claude config dir is passed as CLAUDE_CONFIG_DIR; without one, the shim chooses", () => {
-  const command = afterDash(run({ configDir: "/Users/someone/.claude-work" }));
-  assert.ok(command.indexOf("CLAUDE_CONFIG_DIR=/Users/someone/.claude-work") < command.indexOf("claude"));
-  assert.ok(!afterDash(run()).some((arg) => arg.startsWith("CLAUDE_CONFIG_DIR=")));
+test("the write's conversation is erased from cc-synovo's config once it ended: its transcript and what it left beside", () => {
+  const [program, args] = writeSessionForgetCommand("/Users/someone", SESSION);
+  assert.equal(program, "sh");
+  assert.deepEqual(args.slice(-2), ["/Users/someone/.claude-synovo", SESSION]);
+  const script = args[1];
+  for (const place of ['projects/*/"$2".jsonl', '"$d/$2"', 'rmdir "$d"', 'file-history/"$2"', 'session-env/"$2"', 'todos/"$2"-*']) assert.ok(script.includes(place), place);
+  assert.match(script, /^cd "\$1" \|\| exit 0;/);
+});
+
+test("only a session id may be erased: anything else could name another file", () => {
+  for (const bad of ["", "*", "../x", "0b6f3c2e-8d4a-4f1e-9c7b-2a5d6e8f1a3c/..", null]) {
+    assert.throws(() => writeSessionForgetCommand("/Users/someone", bad), /session/);
+  }
 });
 
 const T0 = Date.parse("2026-12-11T10:00:00Z");

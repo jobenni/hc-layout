@@ -1,14 +1,15 @@
-// How the recording chain writes a validated fiche into the artefact: an interactive `claude` (never
+// How the recording chain writes a validated fiche into the artefact: an interactive cc-synovo (never
 // `claude -p`, which does not load the claude-artifacts server) in a background hc terminal of the
 // chain's folder. The session reads the fiche from draft.md and ends by writing its answer into
 // write-result.json, the only file it may write; the worker watches for that file and the
-// session's status. Plain values in and out.
+// session's status. Its conversation is erased once the write ended. Plain values in and out.
 
 import { CHAIN_FILES } from "./recording-files.js";
+import { RECORDING_CLAUDE, RECORDING_CLAUDE_CONFIG_DIR } from "./claude-print.js";
 
 export const WRITE_SESSION_TIMEOUT_MS = 600000;
 
-export const TRUST_NEEDED = "Claude demande d'approuver le dossier des enregistrements. Une seule fois : dans un terminal, lance « claude » dans ~/.config/herdr-app/cockpit-recordings, choisis « Yes, I trust this folder », quitte, puis Réessayer.";
+export const TRUST_NEEDED = "Claude demande d'approuver le dossier des enregistrements. Une seule fois : dans un terminal, lance « cc-synovo » dans ~/.config/herdr-app/cockpit-recordings, choisis « Yes, I trust this folder », quitte, puis Réessayer.";
 
 const NEVER_ALLOWED = ["Bash", "NotebookEdit", "WebFetch", "WebSearch"];
 
@@ -19,13 +20,13 @@ const absoluteRulePath = (path) => `/${path}`;
  * hc's arguments for the write session of chain `id`: `tools` may run, the fiche (draft.md) may be
  * read and the result (write-result.json) written, nothing else; dontAsk denies every other call
  * instead of asking a person nobody watches. Without HC_TERMINAL_ID the Cockpit hook stays silent.
+ * `sessionId` names its conversation, so writeSessionForgetCommand can erase it.
  */
-export function writeSessionRunArgs({ prompt, folder, id, tools, configDir = null }) {
+export function writeSessionRunArgs({ prompt, folder, id, sessionId, tools }) {
   return [
     "run", "--bg", "--json", "--no-parent", "--no-notify", "--label", `cockpit.write=${id}`, "--cwd", folder, "--",
     "env", "-u", "HC_TERMINAL_ID",
-    ...(configDir ? [`CLAUDE_CONFIG_DIR=${configDir}`] : []),
-    "claude", "--permission-mode", "dontAsk",
+    ...RECORDING_CLAUDE, "--session-id", sessionId, "--permission-mode", "dontAsk",
     "--allowedTools", ...tools,
     `Read(${absoluteRulePath(`${folder}/${CHAIN_FILES.draft}`)})`,
     `Edit(${absoluteRulePath(`${folder}/${CHAIN_FILES.writeResult}`)})`,
@@ -57,4 +58,20 @@ export function writeSessionVerdict({ outcome, resultText, screen, startedAt, no
   if (outcome.status === "error") return { kind: "failed", reason: "Claude s'est arrêté sur une erreur" };
   if (outcome.status === "done" && outcome.turn > 0) return { kind: "failed", reason: "Claude a fini sans donner de résultat" };
   return { kind: "pending" };
+}
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * [program, args] for exec that erase the write session `sessionId` from cc-synovo's config: its
+ * transcript (which holds the fiche and the meeting's notes), what Claude keeps beside it, and its
+ * project folder once empty (each chain folder gets its own). An id
+ * that is not a session id is refused, so the globs never name another file.
+ */
+export function writeSessionForgetCommand(home, sessionId) {
+  if (!SESSION_ID.test(String(sessionId ?? ""))) throw new Error(`id de session invalide : ${sessionId}`);
+  return ["sh", [
+    "-c", 'cd "$1" || exit 0; for f in projects/*/"$2".jsonl; do [ -e "$f" ] || continue; d=${f%/*}; rm -rf "$f" "$d/$2"; rmdir "$d" 2>/dev/null; done; rm -rf file-history/"$2" session-env/"$2" todos/"$2"-*; exit 0',
+    "sh", `${home}/${RECORDING_CLAUDE_CONFIG_DIR}`, sessionId,
+  ]];
 }

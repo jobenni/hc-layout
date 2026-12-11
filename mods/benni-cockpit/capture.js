@@ -9,7 +9,7 @@ const textOr = (value, fallback) => (typeof value === "string" && value.trim() ?
 
 /**
  * benni/recording.json (`text`, null when absent) with its defaults, paths with ~ expanded:
- * { model, devices: { presentiel, teams }, ffmpeg, whisper, claudeConfigDir, artifact }.
+ * { model, devices: { presentiel, teams }, ffmpeg, whisper, artifact }.
  * Throws a French reason when the file is not JSON.
  */
 export function recordingConfigOf(text, home) {
@@ -23,13 +23,11 @@ export function recordingConfigOf(text, home) {
     if (!file || typeof file !== "object" || Array.isArray(file)) throw new Error("benni/recording.json doit être un objet JSON.");
   }
   const devices = file.devices && typeof file.devices === "object" ? file.devices : {};
-  const configDir = textOr(file.claudeConfigDir, null);
   return {
     model: expandHome(textOr(file.model, "~/.local/share/whisper.cpp/ggml-large-v3-turbo.bin"), home),
     devices: { presentiel: textOr(devices.presentiel, null), teams: textOr(devices.teams, null) },
     ffmpeg: expandHome(textOr(file.ffmpeg, "/opt/homebrew/bin/ffmpeg"), home),
     whisper: expandHome(textOr(file.whisper, "/opt/homebrew/bin/whisper-cli"), home),
-    claudeConfigDir: configDir ? expandHome(configDir, home) : null,
     artifact: textOr(file.artifact, null),
   };
 }

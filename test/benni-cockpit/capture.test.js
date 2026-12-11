@@ -27,13 +27,13 @@ test("the device comes from recording.json and must be listed; each missing piec
   assert.throws(() => captureDevice(withoutTeams, "teams", ["Micro"]), { message: "Aucun périphérique « micro + Mac » dans benni/recording.json (devices.teams)." });
 });
 
-test("recording.json gives the model, the programs and the Claude config dir, ~ expanded; missing fields take their defaults", () => {
+test("recording.json gives the model and the programs, ~ expanded; missing fields take their defaults", () => {
   assert.deepEqual(recordingConfigOf(null, "/Users/x"), {
     model: "/Users/x/.local/share/whisper.cpp/ggml-large-v3-turbo.bin", devices: { presentiel: null, teams: null },
-    ffmpeg: "/opt/homebrew/bin/ffmpeg", whisper: "/opt/homebrew/bin/whisper-cli", claudeConfigDir: null, artifact: null,
+    ffmpeg: "/opt/homebrew/bin/ffmpeg", whisper: "/opt/homebrew/bin/whisper-cli", artifact: null,
   });
-  const config = recordingConfigOf(JSON.stringify({ model: "~/m.bin", claudeConfigDir: "~/.claude-work", artifact: "abc" }), "/Users/x");
-  assert.deepEqual([config.model, config.claudeConfigDir, config.artifact], ["/Users/x/m.bin", "/Users/x/.claude-work", "abc"]);
+  const config = recordingConfigOf(JSON.stringify({ model: "~/m.bin", artifact: "abc" }), "/Users/x");
+  assert.deepEqual([config.model, config.artifact], ["/Users/x/m.bin", "abc"]);
   assert.throws(() => recordingConfigOf("{nope", "/Users/x"), { message: "benni/recording.json n'est pas du JSON valide." });
   assert.throws(() => recordingConfigOf("[]", "/Users/x"), { message: "benni/recording.json doit être un objet JSON." });
 });

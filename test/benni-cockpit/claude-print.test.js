@@ -11,8 +11,8 @@ test("claude -p runs without HC_TERMINAL_ID, so the Cockpit hook stays silent, w
   const [program, args] = claudePrintCommand({ prompt: "Bonjour", allowedTools: ["ToolSearch", "mcp__x__read"] });
   assert.equal(program, "env");
   assert.deepEqual(args.slice(0, 2), ["-u", "HC_TERMINAL_ID"]);
-  const claudeAt = args.indexOf("claude");
-  assert.deepEqual(args.slice(claudeAt, claudeAt + 4), ["claude", "-p", "--output-format", "json"]);
+  assert.deepEqual(args.slice(2, 6), ["fish", "-c", "cc-synovo $argv", "--"]);
+  assert.deepEqual(args.slice(6, 9), ["-p", "--output-format", "json"]);
   const allowedAt = args.indexOf("--allowedTools");
   assert.deepEqual(args.slice(allowedAt + 1, allowedAt + 3), ["ToolSearch", "mcp__x__read"]);
   assert.ok(args.includes("--disallowedTools"));
@@ -20,11 +20,10 @@ test("claude -p runs without HC_TERMINAL_ID, so the Cockpit hook stays silent, w
   assert.deepEqual(args.slice(-2), ["--", "Bonjour"]);
 });
 
-test("a Claude config dir is passed as CLAUDE_CONFIG_DIR; without one, none is set", () => {
-  const [, withDir] = claudePrintCommand({ prompt: "x", configDir: "/Users/someone/.claude-work" });
-  assert.ok(withDir.indexOf("CLAUDE_CONFIG_DIR=/Users/someone/.claude-work") < withDir.indexOf("claude"));
-  const [, withoutDir] = claudePrintCommand({ prompt: "x" });
-  assert.ok(!withoutDir.some((arg) => arg.startsWith("CLAUDE_CONFIG_DIR=")));
+test("the recording's Claude is Johan's cc-synovo, never a config dir chosen here", () => {
+  const [, args] = claudePrintCommand({ prompt: "x" });
+  assert.ok(!args.includes("claude"));
+  assert.ok(!args.some((arg) => arg.startsWith("CLAUDE_CONFIG_DIR=")));
 });
 
 test("no tool allowed means no tool at all: no built-in tool and no MCP server", () => {
@@ -45,7 +44,7 @@ test("no run is saved as a session, so no transcript or fiche stays in Claude's 
   for (const allowedTools of [[], ["ToolSearch"]]) {
     const [, args] = claudePrintCommand({ prompt: "x", allowedTools, stdinFile: "/tmp/chain/transcript.txt" });
     assert.ok(args.indexOf("--no-session-persistence") > args.indexOf("-p"));
-    assert.ok(args.indexOf("--no-session-persistence") < args.indexOf("--"));
+    assert.ok(args.indexOf("--no-session-persistence") < args.lastIndexOf("--"));
   }
 });
 
