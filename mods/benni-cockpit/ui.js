@@ -5,7 +5,6 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, Progress, ProgressTrack, ProgressIndicator } from "gpui-base";
 
 export const ICONS = {
-  listChecks: "mods/benni-cockpit/icons/list-checks.svg",
   hardDrive: "mods/benni-cockpit/icons/hard-drive.svg",
   mic: "mods/benni-cockpit/icons/mic.svg",
   close: "mods/workspace-chrome/x.svg",
@@ -84,9 +83,8 @@ export function textButton(id, label, kind, t, onPress, { disabled = false, shor
 const squareMark = (glyph, t) => div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold()
   .text_color(t.blocked).flex().items_center().justify_center().child(glyph);
 
-/** P6: the status column's mark: question `?` (static), blocked `!` (pulsing), working, done, idle. */
+/** P6: the status column's mark: blocked `!` (pulsing), working, done, idle. */
 export function statusMark(kind, t) {
-  if (kind === "question") return squareMark("?", t);
   if (kind === "blocked") return squareMark("!", t).loop("opacity", BLOCKED_PULSE);
   if (kind === "working") return svg(ICONS.spinner).size(12).flex_none().text_color(t.working).spin(900);
   if (kind === "idle") return div().size(7).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);

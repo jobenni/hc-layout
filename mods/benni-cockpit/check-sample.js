@@ -1,6 +1,6 @@
 // What the panel draws under `herdr-app check`, where no agent runs: one agent in every state the
-// Agents section knows (question, blocked, focused, done, idle, remote, offline), so the check
-// renders every row, detail block, notice and fold.
+// Agents section knows (blocked, focused, done, idle, remote, offline), so the check renders every
+// row, detail and fold.
 
 const HOUR = 3600000;
 const claude = { key: "claude", name: "Claude Code", icon: null, tint: false, tile: null, color: null, shell: false, agent: true };
@@ -12,8 +12,6 @@ const agent = (address, fields) => ({
 });
 
 export function checkSample(now) {
-  const steps = (done, total, items) => ({ done, total, current: items[done] ?? null, currentIndex: done < total ? done : null, items: items.map((text, i) => ({ text, done: i < done })) });
-  const checklist = ["Lire le format actuel", "Écrire le lexer", "Brancher le parseur", "Tests du lexer", "Tests du parseur", "Migration v1 vers v2"];
   const agents = [
     agent("t1", { status: "done", since: now - 3 * 60000 }),
     agent("t2", { status: "blocked", since: now - 60000, report: { message: "Autoriser « git push » ?" } }),
@@ -24,22 +22,18 @@ export function checkSample(now) {
     agent("t7", { status: "working", since: now - 40 * 60000 }),
     agent("t8", { status: "idle", since: now - 5 * HOUR }),
   ];
-  const entry = (fields) => ({ machine: "", sessionId: null, bindingSource: "startup", title: null, steps: null, report: null, reportAt: null, ask: null, askAt: null, readError: null, ...fields });
-  const model = {
-    t1: entry({ sessionId: "s-t1", title: "Refonte du parseur de contrat", steps: steps(4, 6, checklist), ask: "Je garde l'ancien format en lecture pour les tâches v1, ou je migre tout au premier chargement ?", askAt: now - 3 * 60000, report: { lines: ["Parseur réécrit avec un lexer à part.", "Tests 4/9 verts."], truncated: false }, reportAt: now - 9 * 60000 }),
-    t2: entry({ sessionId: "s-t2", bindingSource: "clear", title: "Export CSV des tâches", steps: steps(2, 6, checklist) }),
-    "wsl/t3": entry({ machine: "wsl", sessionId: "s-t3", title: "Cockpit : section Disques", steps: steps(5, 6, checklist) }),
-    t4: entry({ sessionId: "s-t4", title: "Hook SessionStart", report: { lines: ["Hook installé et testé sur ~/.claude"], truncated: false }, reportAt: now - 2 * HOUR }),
-    t5: entry({ sessionId: null }),
-    t6: entry({ sessionId: "s-t6", readError: "fichier de plus de 1 Mio" }),
-    t7: entry({ sessionId: "s-t7", title: "Migration tasks.json v2", steps: steps(3, 3, checklist.slice(0, 3)) }),
-  };
-  const hook = { "": { dirs: [{ path: "/Users/x/.claude/settings.json", installed: false }] } };
   return {
-    agents, model, hook, offline: ["wsl"], expanded: ["t1", "t4", "t5"], hovered: "t7", ghost: "t9",
+    agents, spaces: [], offline: ["wsl"], expanded: ["t1", "t4", "t5"], hovered: "t7", ghost: "t9",
     tasks: sampleTasks(now), hoveredTask: "|16", openTask: "|17", targetMachine: null, targetAway: false,
     tasksView: { checkStates: true, cardStates: sampleCards() },
-    terminals: [], launches: sampleLaunches(now), requests: {},
+    // The terminals that started t1 and t7 on their tasks' sessions, so their rows are linked.
+    terminals: [
+      { address: "t1", state: "live", argv: ["sh", "--session-id", "s-t1"] },
+      { address: "t7", state: "live", argv: ["sh", "--session-id", "s-t7"] },
+    ],
+    // t4 and t6 named by Claude Code's sessions registry; t6's started by hand, so its session comes from there.
+    sessions: { "": { t4: { sessionId: "s-t4", name: "Hook SessionStart retiré" }, t6: { sessionId: "s-t6", name: "Lecture des transcripts" } } },
+    launches: sampleLaunches(now), requests: {},
     // Rows drawn as hovered, so every status button is built: Lancer, Relancer, Reprendre, Terminer
     // (Pause, armed, on the hovered session t7 of task 15); and the tasks that carry a Nettoyer card.
     hoveredTasks: ["|16", "|9", "|11"], armedPause: "|15", cardTasks: Object.keys(sampleCards()),

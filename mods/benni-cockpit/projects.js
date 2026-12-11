@@ -5,7 +5,7 @@
 // File: { version: 1, projects: [{ id, name, repo: { "<machine key>": "<path>" }, subfolder,
 //         branchPrefix, baseRef, worktree }] }. Machine keys are this app's: "" for this computer.
 
-import { MAX_TITLE } from "./contract.js";
+import { MAX_TITLE } from "./titles.js";
 
 const machineName = (machineKey) => (machineKey ? machineKey : "cet ordinateur");
 

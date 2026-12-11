@@ -5,8 +5,7 @@
 
 import { hc, exec, agents, machines, shared, setShared } from "herdr";
 import { machineKey, machineOfKey, machineAppDir, changeMachineJson, readMachineFiles, appId } from "./machine-files.js";
-import { contractFolder } from "./agent-contracts.js";
-import { INBOX_CLAIM_SCRIPT, claimedPaths } from "./inbox-claim.js";
+import { REQUEST_CLAIM_SCRIPT, claimedPaths } from "./request-claim.js";
 import { bundleScript, parseBundle } from "./bundle.js";
 import {
   admit, startable, start, attach, finish, cancel, prune, markNotified, unmarkNotified, resultDelivery, delegationsFileOf, terminalsRunningDelegationsOn, requestOfFile, isSafeId, resultMessage,
@@ -38,7 +37,10 @@ const lastLines = (text, count) => String(text ?? "").replace(/\s+$/, "").split(
 // A requester's delegations.json can only be written while its machine answers.
 const isReachable = (key) => machineIsReady(machineOfKey(key));
 
-/** How an agent on `machine` runs deleg (the hook gives it the same path). */
+/** Where deleg drops its requests and cancel markers under a machine's app folder. */
+const delegFolderIn = (appDir) => `${appDir}/benni/cockpit/deleg`;
+
+/** How an agent on `machine` runs deleg. */
 async function delegCommandOn(machine) {
   return `python3 -I ${await machineAppDir(machine)}/benni/bin/deleg.py`;
 }
@@ -132,8 +134,8 @@ export class Delegator {
 
   async takeRequests(machine) {
     const key = machineKey(machine);
-    const folder = `${contractFolder(await machineAppDir(machine))}/deleg`;
-    const claim = await checked(exec("sh", ["-c", INBOX_CLAIM_SCRIPT, "sh", `${folder}/requests`, String(Math.floor(Date.now() / 1000)), "json"], { on: machine, timeout: LOOK_TIMEOUT_MS }), "demandes de délégation");
+    const folder = delegFolderIn(await machineAppDir(machine));
+    const claim = await checked(exec("sh", ["-c", REQUEST_CLAIM_SCRIPT, "sh", `${folder}/requests`, String(Math.floor(Date.now() / 1000))], { on: machine, timeout: LOOK_TIMEOUT_MS }), "demandes de délégation");
     const paths = claimedPaths(claim.stdout);
     const cancelled = (await checked(exec("sh", ["-c", 'cd "$1" 2>/dev/null || exit 0; ls -A', "sh", `${folder}/cancel`], { on: machine, timeout: LOOK_TIMEOUT_MS }), "annulations")).stdout
       .split("\n").filter(isSafeId);

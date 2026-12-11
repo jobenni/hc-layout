@@ -2,7 +2,7 @@
 // requests the panel and the dialogs leave in shared(), the progress the worker publishes, and the
 // rules each operation follows. Plain values in and out.
 //
-import { taskKey } from "./task-links.js";
+import { taskKey, sessionOfArgv } from "./task-links.js";
 import { sortGroup } from "./tasks.js";
 
 // Requests: shared("benni.cockpit.requests") = { [id]: { id, kind, at, ...arguments } }.
@@ -143,15 +143,12 @@ export function tasksToResume(tasksByMachine, { linkedKeys, busyKeys, readyMachi
  */
 export const sessionToFind = (task) => task.sessionId || task.launchSessionId || null;
 
-const SESSION_FLAGS = new Set(["--session-id", "--resume"]);
-
 /**
  * The address of the live terminal started with `--session-id <id>` or `--resume <id>` (terminals()
  * entries carry their argv), else null. A launch finds its agent this way, whatever its tab is named.
  */
 export function sessionTerminal(terminals, sessionId) {
-  const found = (terminals ?? []).find((terminal) => terminal.state === "live" && Array.isArray(terminal.argv)
-    && terminal.argv.some((arg, index) => SESSION_FLAGS.has(arg) && terminal.argv[index + 1] === sessionId));
+  const found = (terminals ?? []).find((terminal) => terminal.state === "live" && sessionOfArgv(terminal.argv) === sessionId);
   return found?.address ?? null;
 }
 

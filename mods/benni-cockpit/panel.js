@@ -1,21 +1,18 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { agents, spaces, terminals, machines, panes, focused, layout, shared, theme, run, openOverlay, window, settings, checking } from "herdr";
+import { agents, spaces, terminals, machines, panes, focused, layout, shared, theme, run, window, settings, checking } from "herdr";
 import { orderAgents, listView } from "./agent-order.js";
-import {
-  markOf, rowTitle, rowDetail, progressOf, elapsedText, agoText, headerSummary, needsHookNotice, usesDenseRows, isClaudeAgent,
-  BREAKPOINTS, ROW_HEIGHT,
-} from "./agent-rows.js";
-import { machineOfAgent, bareTerminal } from "./cockpit-model.js";
+import { rowTitle, rowDetail, elapsedText, headerSummary, usesDenseRows, BREAKPOINTS, ROW_HEIGHT } from "./agent-rows.js";
+import { bareTerminal } from "./cockpit-model.js";
 import { createTask, transition } from "./tasks.js";
-import { changeTasks, changeTask, tasksCache, TASKS_CACHE_KEY } from "./tasks-store.js";
+import { changeTasks, tasksCache, TASKS_CACHE_KEY } from "./tasks-store.js";
 import { taskRows, topOfGroup, statusWord, writeFailureText } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, splitTaskKey, linkCandidates, taskKey } from "./task-links.js";
 import { TasksSection } from "./tasks-section.js";
 import { findNode } from "./open-state.js";
 import { spaceMark } from "./space-mark.js";
 import { checkSample } from "./check-sample.js";
-import { AGENTS_KEY, HOOK_KEY, DISKS_KEY, HOOK_DIALOG } from "./worker.js";
+import { DISKS_KEY } from "./worker.js";
 import { diskRows } from "./disk.js";
 import { disksSection } from "./disks-section.js";
 import { RECORDING_KEY } from "./recorder.js";
@@ -29,12 +26,13 @@ import { taskOperations, withoutAgentSince, resumableNow, RESUMABLE_AFTER_MS } f
 import { openLaunchDialog } from "./launch-open.js";
 import { machineOfKey } from "./machine-files.js";
 import { DELEGATIONS_KEY } from "./delegator.js";
+import { SESSIONS_KEY } from "./claude-sessions.js";
 import { delegationsView } from "./delegations-view.js";
 import { DelegationsSection } from "./delegations-section.js";
 import { delegationsSample } from "./delegations-sample.js";
 import {
-  ICONS, sectionTitle, countPill, iconButton, stepButton, statusMark, statusColumn, ALERT_FILL, alertBar, notice, confirmCard,
-  scrollBody, bar, chip, textButton, popupSurface, popupRow,
+  ICONS, sectionTitle, countPill, iconButton, stepButton, statusMark, statusColumn, ALERT_FILL, alertBar, confirmCard,
+  scrollBody, chip, textButton, popupSurface, popupRow,
 } from "./ui.js";
 
 const COCKPIT_NODE = "cockpit";
@@ -43,8 +41,6 @@ const FOLD_LINE_HEIGHT = 24;
 const NOTICE_LINE_HEIGHT = 24;
 const ROW_INDENT = 24; // line 2 starts under the title: the 16 px status column plus the 8 px gap
 const DETAIL_INDENT = 34;
-const QUESTION_BOX = 85; // 5 lines of 17 px
-const CHECKLIST_BOX = 220;
 const HEADER_HEIGHT = 42;
 const AGENTS_SHARE = 0.45; // of the card's body, the rest going to Tâches (design §4.3)
 const EXPANDED_ESTIMATE = 160; // an expanded row's detail, until the list is measured
@@ -56,7 +52,6 @@ const SKELETON_AFTER_MS = 300; // a first read shorter than this never pulses (d
 const RECORDING_REFRESH_MS = 15000; // a recording's minutes in its strip (design §2.4: no clock every second)
 
 const shortcutHint = () => (window()?.platform === "macos" ? "⌘⇧K" : "Ctrl+Maj+K");
-const toneColor = (tone, t) => ({ blocked: t.blocked, muted: t.muted, dim: t.dim })[tone] ?? t.dim;
 const focusPane = (pane) => run("pane.focus", { pane });
 
 function storedList(name) {
@@ -71,9 +66,8 @@ function storedList(name) {
 /**
  * The Cockpit column (layout block `cockpit`, role "panel"): a header with who waits, the Agents
  * section (at most 45 % of the card), then Tâches, then Délégations while there are some, then the
- * pinned Disques footer. It draws what the worker publishes (shared "benni.cockpit.agents",
- * "benni.cockpit.hook", "benni.machines.tasks", "benni.cockpit.delegations", "benni.cockpit.disks")
- * with Herdr's live agents,
+ * pinned Disques footer. It draws what the worker publishes (shared "benni.machines.tasks",
+ * "benni.cockpit.sessions", "benni.cockpit.delegations", "benni.cockpit.disks") with Herdr's live agents,
  * writes tasks.json for its own clicks through tasks-store.js, and never acts on mod commands.
  */
 export class CockpitPanel {
@@ -86,7 +80,6 @@ export class CockpitPanel {
     this.firstSeen = new Map();
     this.expanded = new Set(storedList("agents.open"));
     this.restOpen = localStorage.getItem("agents.restOpen") === "true";
-    this.hookHintDismissed = localStorage.getItem("hook.hint.dismissed") === "true";
     this.height = null;
     this.contentHeight = null;
     this.tasks = new TasksSection();
@@ -148,13 +141,13 @@ export class CockpitPanel {
     if (checking()) return { ...checkSample(now), recording: this.recordingData(now), delegations: delegationsSample(now) };
     const liveTerminals = terminals();
     const reports = new Map(liveTerminals.map((terminal) => [terminal.address, terminal.report]));
-    const model = shared(AGENTS_KEY);
-    const spaceOf = new Map(spaces().map((space) => [space.id, space]));
+    const liveSpaces = spaces();
+    const spaceOf = new Map(liveSpaces.map((space) => [space.id, space]));
     const targetMachine = spaceOf.get(focused()?.space)?.machine ?? null;
     return {
       agents: agents().map((agent) => ({ ...agent, report: reports.get(agent.address) })),
-      model: model && typeof model === "object" ? model : {},
-      hook: shared(HOOK_KEY),
+      spaces: liveSpaces,
+      sessions: shared(SESSIONS_KEY) ?? {},
       offline: machines().filter((machine) => machine.name && machine.layout === "unavailable").map((machine) => machine.name),
       tasks: tasksCache(),
       targetMachine,
@@ -170,14 +163,14 @@ export class CockpitPanel {
   }
 
   /**
-   * Each task's live agent ({ agent, entry }), as the worker sees it: the agent linked to it, else
+   * Each task's live agent, as the worker sees it: the agent linked to it, else
    * the live terminal started with its session (a launch or a resume before the link exists).
    */
   liveAgentsOfTasks(data, links) {
     const live = new Map();
     const add = (key, address) => {
       const agent = data.agents.find((candidate) => candidate.address === address);
-      if (agent) live.set(key, { agent, entry: data.model[address] });
+      if (agent) live.set(key, agent);
     };
     for (const [key, address] of Object.entries(links.byTask)) add(key, address);
     for (const [machine, tasks] of Object.entries(tasksByMachine(data.tasks))) {
@@ -207,24 +200,22 @@ export class CockpitPanel {
     return this.firstSeen.get(agent.address);
   }
 
-  rowsOf(data, now, links) {
-    const spaceMachines = new Map(spaces().map((space) => [space.id, space.machine ?? null]));
-    const tabsNamed = new Map(spaces().flatMap((space) => space.tabs ?? []).map((tab) => [tab.id, tab.named]));
-    const askedAt = {};
-    for (const agent of data.agents) {
-      const entry = data.model[agent.address];
-      if (entry?.ask) askedAt[agent.address] = entry.askAt ?? 0;
-    }
+  /** inputs: linkInputs' entries, for each agent's machine and session. */
+  rowsOf(data, now, links, inputs) {
+    const tabsNamed = new Map(data.spaces.flatMap((space) => space.tabs ?? []).map((tab) => [tab.id, tab.named]));
+    const inputOf = new Map(inputs.map((input) => [input.address, input]));
     const byAddress = new Map(data.agents.map((agent) => [agent.address, agent]));
     const focusedAddress = data.agents.find((agent) => agent.focused)?.address ?? null;
-    return orderAgents(data.agents, { askedAt, focusedAddress }).map(({ address, group }) => {
+    return orderAgents(data.agents, { focusedAddress }).map(({ address, group }) => {
       const agent = byAddress.get(address);
+      const { machine, sessionId, sessionName } = inputOf.get(address);
       return {
         address, group, agent,
         status: agent.status,
         changedAt: this.changedAt(agent, now),
-        entry: data.model[address],
-        machine: machineOfAgent(agent, spaceMachines),
+        machine: machine || null,
+        sessionId,
+        sessionName,
         tabNamed: tabsNamed.get(agent.tab) ?? false,
         link: links.byAgent[address] ?? null,
         task: this.linkedTask(links.byAgent[address], data.tasks),
@@ -232,11 +223,13 @@ export class CockpitPanel {
     });
   }
 
-  // An agent gone for good (absent from agents() and from the worker's model, which keeps those of
-  // machines away) no longer needs its open state remembered.
+  // An agent gone for good (absent from agents(), its machine connected) no longer needs its open
+  // state remembered.
   forgetGoneAgents(data) {
-    const known = new Set([...data.agents.map((agent) => agent.address), ...Object.keys(data.model)]);
-    const gone = [...this.expanded].filter((address) => !known.has(address));
+    const away = new Set(data.offline);
+    const known = new Set(data.agents.map((agent) => agent.address));
+    const machineOf = (address) => (address.includes("/") ? address.slice(0, address.indexOf("/")) : null);
+    const gone = [...this.expanded].filter((address) => !known.has(address) && !away.has(machineOf(address)));
     if (gone.length === 0 || data.agents.length === 0) return;
     for (const address of gone) this.expanded.delete(address);
     localStorage.setItem("agents.open", JSON.stringify([...this.expanded]));
@@ -292,18 +285,6 @@ export class CockpitPanel {
       .child("Claude");
   }
 
-  hookNotice(t) {
-    return div().px(6).pb(6).child(notice("cockpit-hook-notice", t.accent)
-      .child(h_flex().gap(8).items_start()
-        .child(div().flex_1().min_w(0).whitespace_normal().child("Les agents ne remplissent pas encore leur suivi."))
-        .child(iconButton("cockpit-hook-notice-dismiss", ICONS.close, "Masquer", t, (cx) => {
-          this.hookHintDismissed = true;
-          localStorage.setItem("hook.hint.dismissed", "true");
-          cx.notify();
-        })))
-      .child(h_flex().child(stepButton("cockpit-hook-install", "Installer…", t.accent, () => openOverlay(HOOK_DIALOG)))));
-  }
-
   machineTag(row, offline, t) {
     if (!row.machine) return null;
     const away = offline.includes(row.machine);
@@ -314,21 +295,11 @@ export class CockpitPanel {
     return chip(text, t);
   }
 
-  titleTooltip(row) {
-    if (row.entry?.readError) return `Suivi illisible : ${row.entry.readError}`;
-    if (row.entry && !row.entry.sessionId && isClaudeAgent(row.agent)) return "Session Claude inconnue : aucun fichier de suivi pour ce terminal";
-    return null;
-  }
-
-  // Line 1's right side: progress and elapsed at rest, the chevron on hover, progress and the open chevron when expanded.
+  // Line 1's right side: elapsed at rest, the chevron on hover, the open chevron when expanded.
   rowEnd(row, { expanded, hovered, inert, now }, t) {
-    const progress = progressOf(row.entry);
-    const progressBox = progress
-      ? div().w(34).flex_none().flex().justify_end().text_size(11).text_color(progress.complete ? t.dim : t.muted).child(progress.text)
-      : null;
     const chevron = (open) => iconButton(`agent-chevron-${row.address}`, open ? ICONS.chevronDown : ICONS.chevronRight, "Détails", t,
       (cx) => { this.setExpanded(row.address, !open); cx.notify(); });
-    if (expanded) return [progressBox, chevron(true)].filter(Boolean);
+    if (expanded) return [chevron(true)];
     if (this.created?.address === row.address) {
       return [div().flex_none().text_size(11).text_color(t.dim).child(`Tâche ${this.created.id} créée`)];
     }
@@ -341,37 +312,28 @@ export class CockpitPanel {
       return [...buttons, chevron(false)];
     }
     const showElapsed = (this.width ?? Infinity) >= BREAKPOINTS.elapsed;
-    const elapsedBox = showElapsed ? div().w(28).flex_none().flex().justify_end().text_size(11).text_color(t.dim).child(elapsedText(now - row.changedAt)) : null;
-    return [progressBox, elapsedBox].filter(Boolean);
+    return showElapsed ? [div().w(28).flex_none().flex().justify_end().text_size(11).text_color(t.dim).child(elapsedText(now - row.changedAt))] : [];
   }
 
   agentRow(row, { dense, ghost, offline, now }, t) {
-    const { address, agent, entry } = row;
+    const { address, agent } = row;
     const away = Boolean(row.machine) && offline.includes(row.machine);
     const inert = ghost || away;
     const expanded = !inert && this.expanded.has(address);
     const hovered = this.hovered === address;
     const waiting = row.group === "waiting";
     const twoLines = !dense || expanded;
-    const title = rowTitle(agent, entry, row.tabNamed);
-    const detail = rowDetail(agent, entry);
-    const tooltip = this.titleTooltip(row);
+    const detail = rowDetail(agent);
     const lineOne = h_flex().h(twoLines ? 22 : ROW_HEIGHT.dense - 4).gap(8).items_center()
-      .child(statusColumn(statusMark(markOf(agent, entry), t)))
-      .child(div().id(`agent-title-${address}`).flex_1().min_w(0).truncate().text_size(12.5)
-        .when(title.fallback, (el) => el.text_color(t.muted))
-        .when(!title.fallback, (el) => el.font_medium().text_color(t.foreground))
-        .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
-        .child(title.text))
+      .child(statusColumn(statusMark(agent.status, t)))
+      .child(div().id(`agent-title-${address}`).flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground)
+        .child(rowTitle(agent, row.tabNamed, row.sessionName)))
       .children(this.rowEnd(row, { expanded, hovered, inert, now }, t));
-    const asking = Boolean(entry?.ask);
     const lineTwo = h_flex().h(18).pl(ROW_INDENT).gap(5).items_center()
       .child(spaceMark(agent.space, agent.space_name))
       .when(Boolean(row.task), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${row.task.id} ·`)))
-      .child(div().id(`agent-detail-${address}`).flex_1().min_w(0).truncate().text_size(11.5).text_color(toneColor(detail.tone, t))
-        .when(asking && !inert, (el) => el.cursor_pointer().on_click((_e, cx) => { cx.stop_propagation(); this.setExpanded(address, true); cx.notify(); }))
+      .child(div().id(`agent-detail-${address}`).flex_1().min_w(0).truncate().text_size(11.5).text_color(detail.blocked ? t.blocked : t.dim)
         .child(detail.text))
-      .when(Boolean(row.link?.sessionChanged && row.task) && !inert, (el) => el.children(this.sessionChangedChip(row, t)))
       .children([this.machineTag(row, offline, t)].filter(Boolean));
     const highlighted = agent.focused && !inert;
     const fill = highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : null;
@@ -394,7 +356,7 @@ export class CockpitPanel {
         .border_color(waiting ? t.blocked + "40" : t.border).bg(highlighted ? t.selected : waiting ? t.blocked + ALERT_FILL : t.surface)
         .when(waiting, (el) => el.child(alertBar(t)))
         .child(live.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
-        .child(this.agentDetail(row, now, t));
+        .child(this.agentDetail(row, t));
     }
     return live
       .when(Boolean(fill), (el) => el.bg(fill))
@@ -416,11 +378,11 @@ export class CockpitPanel {
 
   // « + tâche »: the agent's task, in progress, with its title, session, terminal, folder and branch.
   addTaskFor(row, cx) {
-    const { address, agent, entry } = row;
+    const { address, agent } = row;
     const machine = row.machine ?? null;
     const key = machine ?? "";
     const pane = panes().find((candidate) => candidate.pane === agent.pane);
-    const title = rowTitle(agent, entry, row.tabNamed).text;
+    const title = rowTitle(agent, row.tabNamed, row.sessionName);
     this.creating = address;
     this.agentErrors.delete(address);
     cx.notify();
@@ -430,7 +392,7 @@ export class CockpitPanel {
       try {
         await changeTasks(machine, (file) => {
           const made = createTask(file, {
-            title, status: "running", machine: key, now, sessionId: entry?.sessionId ?? null, terminal: bareTerminal(machine, address),
+            title, status: "running", machine: key, now, sessionId: row.sessionId, terminal: bareTerminal(machine, address),
             folder: pane?.cwd ?? "", branch: pane?.branch ?? "", order: topOfGroup(tasksCache(), key, file, "running"),
           });
           created = made.task;
@@ -470,15 +432,9 @@ export class CockpitPanel {
     const key = machine ?? "";
     this.writeForAgent(row, (now) => changeTasks(machine, (file) => {
       const topOrder = topOfGroup(tasksCache(), key, file, "running");
-      const link = { sessionId: row.entry?.sessionId ?? null, terminal: bareTerminal(machine, row.address), topOrder };
+      const link = { sessionId: row.sessionId, terminal: bareTerminal(machine, row.address), topOrder };
       return { ...file, tasks: file.tasks.map((candidate) => (candidate.id === task.id ? transition(candidate, "link", now, link) : candidate)) };
     }, now), cx);
-  }
-
-  relink(row, cx) {
-    const machine = row.machine ?? null;
-    const sessionId = row.entry?.sessionId ?? null;
-    this.writeForAgent(row, (now) => changeTask(machine, row.task.id, (task) => transition(task, "relink", now, { sessionId, terminal: bareTerminal(machine, row.address) })), cx);
   }
 
   openLink(row, cx) {
@@ -548,17 +504,6 @@ export class CockpitPanel {
     return [create, link];
   }
 
-  sessionChangedChip(row, t) {
-    return [
-      chip("session changée", t, { color: t.ansi3 }),
-      div().id(`agent-relink-${row.address}`).flex_none().text_size(11).text_color(t.accent).cursor_pointer()
-        .hover((s) => s.underline())
-        .tooltip(`/clear a démarré une nouvelle conversation. Relier la tâche ${row.task.id} à celle-ci ?`)
-        .on_click((_e, cx) => { cx.stop_propagation(); this.relink(row, cx); })
-        .child("Relier"),
-    ];
-  }
-
   // The detail's last line: « Tâche 12 · projet · branche » with Pause and Terminer, or « + tâche » and « Lier ».
   taskFooter(row, t) {
     const taskRow = this.sessionTaskRow(row);
@@ -570,54 +515,8 @@ export class CockpitPanel {
       .children(this.tasks.sessionControls(taskRow, row.agent, operation, t));
   }
 
-  blockLabel(text, color, t) {
-    return div().text_size(10.5).font_semibold().text_color(color).child(text);
-  }
-
-  agentDetail(row, now, t) {
-    const { address, agent, entry } = row;
-    const blocks = [];
-    if (entry?.ask) {
-      blocks.push(v_flex().gap(6)
-        .child(h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).child(this.blockLabel(`Question · ${agoText(now - (entry.askAt ?? now))}`, t.blocked, t)))
-          .child(iconButton(`agent-copy-${address}`, ICONS.copy, "Copier la question", t, (cx) => cx.write_to_clipboard(entry.ask))))
-        .child(div().id(`agent-question-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(12).line_height("17px")
-          .text_color(t.foreground).whitespace_normal().child(entry.ask))
-        .child(h_flex().child(stepButton(`agent-answer-${address}`, "Répondre dans le terminal", t.accent, () => focusPane(agent.pane)))));
-    }
-    if (entry?.report?.lines?.length) {
-      blocks.push(v_flex().gap(4)
-        .child(this.blockLabel(`Compte rendu · ${agoText(now - (entry.reportAt ?? now))}`, t.muted, t))
-        .child(div().id(`agent-report-${address}`).max_h(QUESTION_BOX).overflow_y_scroll().text_size(11.5).line_height("17px")
-          .text_color(t.muted).whitespace_normal().child(entry.report.lines.join("\n"))));
-    }
-    const steps = entry?.steps;
-    if (steps?.total > 0) {
-      blocks.push(v_flex().gap(4)
-        .child(h_flex().gap(6).items_center()
-          .child(svg(ICONS.listChecks).size(12).flex_none().text_color(t.muted))
-          .child(this.blockLabel(`Étapes ${steps.done}/${steps.total}`, t.muted, t))
-          .child(bar(`agent-steps-bar-${address}`, (100 * steps.done) / steps.total, t, { height: 3 })))
-        .child(v_flex().id(`agent-steps-${address}`).max_h(CHECKLIST_BOX).overflow_y_scroll()
-          .children(steps.items.map((item, index) => this.checklistItem(item, index === steps.currentIndex, t)))));
-    }
-    if (blocks.length === 0) {
-      blocks.push(div().text_size(11.5).text_color(t.dim).whitespace_normal().child("Pas encore de suivi : l'agent n'a rien écrit dans le contrat."));
-    }
-    blocks.push(this.taskFooter(row, t));
-    return v_flex().pl(DETAIL_INDENT).pr(10).pt(4).pb(10).gap(10).children(blocks);
-  }
-
-  checklistItem(item, current, t) {
-    const glyph = item.done ? "✓" : current ? "›" : "○";
-    return h_flex().h(20).flex_none().gap(6).items_center().text_size(11.5)
-      .child(div().w(12).flex_none().text_color(current ? t.foreground : t.dim).child(glyph))
-      .child(div().flex_1().min_w(0).truncate()
-        .when(item.done, (el) => el.text_color(t.dim).line_through())
-        .when(current, (el) => el.text_color(t.foreground).font_medium())
-        .when(!item.done && !current, (el) => el.text_color(t.muted))
-        .child(item.text));
+  agentDetail(row, t) {
+    return v_flex().pl(DETAIL_INDENT).pr(10).pt(4).pb(10).gap(10).child(this.taskFooter(row, t));
   }
 
   foldLine(count, t) {
@@ -683,7 +582,7 @@ export class CockpitPanel {
     const task = (agent ? this.linkedTask(links.byAgent[agent.address], data.tasks) : null)
       ?? (row.session ? (tasksByMachine(data.tasks)[row.requester] ?? []).find((candidate) => candidate.sessionId === row.session) : null)
       ?? null;
-    return { title: data.model[row.fromAddress]?.title || task?.title || "", taskId: task?.id ?? null, pane: agent?.pane ?? null };
+    return { title: task?.title || "", taskId: task?.id ?? null, pane: agent?.pane ?? null };
   }
 
   delegationsSection(data, links, now, t) {
@@ -709,10 +608,11 @@ export class CockpitPanel {
     const t = theme();
     const now = Date.now();
     const data = this.readData(now);
-    const links = linkAgents(linkInputs(data.agents, data.model), tasksByMachine(data.tasks));
+    const inputs = linkInputs(data.agents, { spaces: data.spaces, terminals: data.terminals, sessions: data.sessions });
+    const links = linkAgents(inputs, tasksByMachine(data.tasks));
     this.data = data;
     this.links = links;
-    const rows = this.rowsOf(data, now, links);
+    const rows = this.rowsOf(data, now, links, inputs);
     const view = listView(rows, { snapshot: this.listHovered ? this.snapshot : null, now });
     if (!this.listHovered) this.lastSnapshot = view.snapshot;
     if (!this.listHovered && !checking()) this.forgetGoneAgents(data);
@@ -742,7 +642,6 @@ export class CockpitPanel {
       resumeAll: Object.values(data.launches).find((entry) => entry?.kind === "resume-all" && entry.state === "running") ?? null,
     };
     this.taskView = checking() ? { ...tasksView, ...data.tasksView } : tasksView;
-    const showHookNotice = needsHookNotice(data.agents, data.hook, this.hookHintDismissed);
     const cap = this.agentsCap();
     const listContent = checking()
       ? v_flex().children(this.checkViews(view, data, now, t))
@@ -762,7 +661,6 @@ export class CockpitPanel {
       .child(this.header(rows, data.offline, data.recording, t))
       .children([this.strips.render({ ...data.recording, now, opened: checking() }, t)].filter(Boolean))
       .child(sectionTitle("Agents", t, { count: data.agents.length }))
-      .when(showHookNotice, (el) => el.child(this.hookNotice(t)))
       .child(div().id("cockpit-agents-hover").h(listHeight).flex_none().flex().flex_col()
         .on_hover((hovered, cx) => this.hoverList(hovered, cx))
         .child(scrollBody("cockpit-agents", v_flex().child(listContent.id("cockpit-agents-content").flex_none().on_size_change((size, cx) => {

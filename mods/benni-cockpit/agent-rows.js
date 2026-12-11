@@ -1,17 +1,10 @@
-// What one row of the Agents section says: its status mark, title, progress, second line, times,
-// and the header's sentence. agent: an agents() entry; entry: its benni.cockpit.agents entry.
-// Plain values in and out.
+// What one row of the Agents section says: its title, second line, times, and the header's
+// sentence. agent: an agents() entry. Plain values in and out.
 
 import { summaryOf } from "./agent-order.js";
 
 /** Panel widths (px at zoom 1) under which the header keeps only who waits, and rows drop elapsed times. */
 export const BREAKPOINTS = { fullSummary: 340, elapsed: 300 };
-
-/** The 16 px status column: a question (the contract's) beats Herdr's blocked. */
-export function markOf(agent, entry) {
-  if (entry?.ask) return "question";
-  return agent.status;
-}
 
 // Drops what an agent puts before its terminal title (a status glyph, a spinner, Codex's "[ ! ] "),
 // as the shipped agents mod's clean() does (repeated from ~/.config/herdr-app/mods/agents/main.js).
@@ -26,13 +19,11 @@ function tellingTerminalTitle(agent) {
 }
 
 /**
- * The agent's own title (its contract's titles file), else what Herdr knows: the tab's name when
- * someone named it, the terminal's title, the program. `fallback` draws it muted.
+ * The Claude session's name (claude-sessions.js), else what Herdr knows: the tab's name when
+ * someone named it, the terminal's title, the program.
  */
-export function rowTitle(agent, entry, tabNamed) {
-  if (entry?.title) return { text: entry.title, fallback: false };
-  const text = (tabNamed && agent.tab_name) || tellingTerminalTitle(agent) || agent.program?.name || agent.app || "Agent";
-  return { text, fallback: true };
+export function rowTitle(agent, tabNamed, sessionName = null) {
+  return sessionName || (tabNamed && agent.tab_name) || tellingTerminalTitle(agent) || agent.program?.name || agent.app || "Agent";
 }
 
 // What Herdr's report says (its shape isn't documented: text, or an object holding it), as
@@ -43,29 +34,14 @@ function reportedReason(report) {
   return cleanTerminalTitle(typeof text === "string" ? text : "");
 }
 
-const firstLine = (text) => text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
-
 /**
- * Line 2, by priority: the question (blocked), why Herdr says it is blocked (blocked, from
- * `agent.report`, terminals()[].report), « 5 · étape » (muted), the report's first line (dim),
- * « space · tab » (dim).
+ * Line 2: why Herdr says it is blocked (from `agent.report`, terminals()[].report), else
+ * « space · tab ». `blocked` draws it in the alert colour.
  */
-export function rowDetail(agent, entry) {
-  if (entry?.ask) return { text: firstLine(entry.ask), tone: "blocked" };
+export function rowDetail(agent) {
   const reason = agent.status === "blocked" ? reportedReason(agent.report) : "";
-  if (reason) return { text: reason, tone: "blocked" };
-  const steps = entry?.steps;
-  if (steps?.current) return { text: `${steps.currentIndex + 1} · ${steps.current}`, tone: "muted" };
-  const reportLine = entry?.report?.lines?.[0];
-  if (reportLine) return { text: reportLine, tone: "dim" };
-  return { text: [agent.space_name, agent.tab_name].filter(Boolean).join(" · "), tone: "dim" };
-}
-
-/** « 4/9 » from the steps file; null without one or with an empty checklist. */
-export function progressOf(entry) {
-  const steps = entry?.steps;
-  if (!steps || !(steps.total > 0)) return null;
-  return { text: `${steps.done}/${steps.total}`, complete: steps.done === steps.total };
+  if (reason) return { text: reason, blocked: true };
+  return { text: [agent.space_name, agent.tab_name].filter(Boolean).join(" · "), blocked: false };
 }
 
 /** Since the last status change, as benni-spaces' elapsed() writes it: <1m, 12m, 2h, 3d. */
@@ -77,7 +53,7 @@ export function elapsedText(ms) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** « il y a 3 min », « il y a 1 h 04 », « il y a 2 jours »: when a question or a report appeared. */
+/** « il y a 3 min », « il y a 1 h 04 », « il y a 2 jours »: how long ago something was read or changed. */
 export function agoText(ms) {
   const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return "à l'instant";
@@ -98,15 +74,6 @@ export function headerSummary(rows, { offline, width }) {
   const parts = [workingText, ...offline.map((name) => `${name} hors ligne`)].filter(Boolean);
   const tail = width >= BREAKPOINTS.fullSummary && parts.length > 0 ? parts.join(" · ") : null;
   return { lead: waitingText, urgent: rows.some((row) => row.group === "waiting"), tail };
-}
-
-export const isClaudeAgent = (agent) => agent.program?.key === "claude" || agent.app === "claude-code";
-
-/** hook: shared("benni.cockpit.hook"). Unknown until the worker has looked, and then silent. */
-export function needsHookNotice(agents, hook, dismissed) {
-  if (dismissed || !agents.some(isClaudeAgent)) return false;
-  const dirs = hook?.[""]?.dirs;
-  return Array.isArray(dirs) && !dirs.some((dir) => dir.installed);
 }
 
 export const ROW_HEIGHT = { normal: 44, dense: 28, gap: 2, listPadding: 6 };

@@ -58,8 +58,7 @@ export const resumeArgv = (sessionId, choice = {}) => viaLoginShell(["--resume",
 
 /**
  * Claude's first message: the project's context file, then the brief, then the issue's link when
- * the brief does not hold it. The contract's instructions come from the SessionStart hook, never
- * from here. A leading space keeps a brief that starts with a dash from being read as an option;
+ * the brief does not hold it. A leading space keeps a brief that starts with a dash from being read as an option;
  * with a skill ("/fix"), it starts with that skill then a space, so Claude runs it on the rest.
  */
 export function primingMessage({ projectName = "", context = "", brief = "", issueUrl = "", skill = "" }) {

@@ -1,21 +1,26 @@
-// The Cockpit's tools (the SessionStart hook and deleg) run from <appdir>/benni/bin/ on every machine,
-// where a mod update never removes them (the installers replace the mod's folder): each is copied
-// there from the mod's tools/ when it differs, with a compare-and-swap write.
+// The Cockpit's deleg tool runs from <appdir>/benni/bin/ on every machine, where a mod update never
+// removes it (the installers replace the mod's folder): it is copied there from the mod's tools/
+// when it differs, with a compare-and-swap write. The SessionStart hook the Cockpit once installed
+// is removed there too: a Claude settings entry still naming it then runs nothing (its command ends
+// in `|| true`).
 
-import { readTextFile, appHome } from "herdr";
-import { readMachineFiles, writeMachineFile } from "./machine-files.js";
-import { HOOK_FILE } from "./hook-settings.js";
+import { readTextFile, appHome, exec } from "herdr";
+import { readMachineFiles, writeMachineFile, machineAppDir } from "./machine-files.js";
 
 const DELEG_FILE = "deleg.py";
-const TOOL_FILES = [HOOK_FILE, DELEG_FILE];
+const RETIRED_HOOK_FILE = "cockpit-session-start.py";
 const toolPathIn = (file) => `benni/bin/${file}`;
 
 /** Brings `machine`'s benni/bin/ up to date (null: this computer); throws when it can't. */
 export async function syncTools(machine) {
-  const theirs = await readMachineFiles(machine, TOOL_FILES.map(toolPathIn));
-  for (const file of TOOL_FILES) {
-    const mine = await readTextFile(`${appHome()}/mods/benni-cockpit/tools/${file}`);
-    if (mine === null) throw new Error(`${file} manque dans le mod benni-cockpit`);
-    if (theirs[toolPathIn(file)] !== mine) await writeMachineFile(machine, toolPathIn(file), mine, theirs[toolPathIn(file)]);
-  }
+  const theirs = await readMachineFiles(machine, [toolPathIn(DELEG_FILE)]);
+  const mine = await readTextFile(`${appHome()}/mods/benni-cockpit/tools/${DELEG_FILE}`);
+  if (mine === null) throw new Error(`${DELEG_FILE} manque dans le mod benni-cockpit`);
+  if (theirs[toolPathIn(DELEG_FILE)] !== mine) await writeMachineFile(machine, toolPathIn(DELEG_FILE), mine, theirs[toolPathIn(DELEG_FILE)]);
+  await removeRetiredHook(machine);
+}
+
+// Best effort: a machine without `rm` (Windows) keeps the file, and its hook keeps printing.
+async function removeRetiredHook(machine) {
+  await exec("rm", ["-f", `${await machineAppDir(machine)}/${toolPathIn(RETIRED_HOOK_FILE)}`], { on: machine }).catch(() => null);
 }

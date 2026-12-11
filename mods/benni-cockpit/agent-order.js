@@ -1,18 +1,14 @@
 // The Agents section's order, its freeze under the pointer, the « Au repos » fold and the header
-// summary. Agents are Herdr's agents() entries; the question times come from the contract files.
+// summary. Agents are Herdr's agents() entries.
 
 const byTime = (timeOf) => (a, b) => (timeOf(a) ?? Infinity) - (timeOf(b) ?? Infinity);
 
 /**
- * Groups: "waiting" (a question, oldest first, then Herdr-blocked agents, longest blocked first),
- * "focused", then "rest" in agents() order. askedAt: { [address]: when its question appeared, ms }.
+ * Groups: "waiting" (Herdr-blocked agents, longest blocked first), "focused", then "rest" in
+ * agents() order.
  */
-export function orderAgents(agents, { askedAt = {}, focusedAddress = null } = {}) {
-  const asking = agents.filter((agent) => askedAt[agent.address] !== undefined);
-  const blocked = agents.filter((agent) => askedAt[agent.address] === undefined && agent.status === "blocked");
-  asking.sort(byTime((agent) => askedAt[agent.address]));
-  blocked.sort(byTime((agent) => agent.since));
-  const waiting = [...asking, ...blocked];
+export function orderAgents(agents, { focusedAddress = null } = {}) {
+  const waiting = agents.filter((agent) => agent.status === "blocked").sort(byTime((agent) => agent.since));
   const isWaiting = new Set(waiting.map((agent) => agent.address));
   const focused = agents.filter((agent) => agent.address === focusedAddress && !isWaiting.has(agent.address));
   const rest = agents.filter((agent) => agent.address !== focusedAddress && !isWaiting.has(agent.address));

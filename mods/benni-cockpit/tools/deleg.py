@@ -145,15 +145,6 @@ def checkout_facts():
     }
 
 
-def session_of(terminal):
-    try:
-        with open(os.path.join(app_folder(), "benni", "cockpit", "terminals", f"{terminal}.json"), encoding="utf-8") as file:
-            session = json.load(file).get("sessionId")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return session if isinstance(session, str) else None
-
-
 def create(args):
     if os.environ.get("COCKPIT_DELEGATION"):
         raise Refused(CHAIN)
@@ -175,7 +166,7 @@ def create(args):
     delegation_id = secrets.token_hex(4)
     request = {
         "id": delegation_id,
-        "from": {"session": session_of(terminal), "terminal": terminal},
+        "from": {"session": None, "terminal": terminal},
         "machine": machine,
         "folder": os.getcwd(),
         "command": command,

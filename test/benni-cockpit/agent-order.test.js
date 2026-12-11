@@ -4,7 +4,7 @@ import { foldResting, freeze, listView, orderAgents, summaryOf } from "../../mod
 
 const agent = (address, status = "working", since = 0) => ({ address, status, since });
 
-test("questions come first oldest first, then Herdr-blocked agents, then the focused one, then the rest in agents() order", () => {
+test("Herdr-blocked agents come first, longest blocked first, then the focused one, then the rest in agents() order", () => {
   const agents = [
     agent("t1"),
     agent("t2", "blocked", 500),
@@ -12,29 +12,24 @@ test("questions come first oldest first, then Herdr-blocked agents, then the foc
     agent("t4", "done"),
     agent("t5", "blocked", 100),
     agent("t6"),
-    agent("t7", "done"),
   ];
-  const rows = orderAgents(agents, { askedAt: { t7: 2000, t4: 1000 }, focusedAddress: "t6" });
+  const rows = orderAgents(agents, { focusedAddress: "t6" });
   assert.deepEqual(rows, [
-    { address: "t4", group: "waiting" },
-    { address: "t7", group: "waiting" },
     { address: "t5", group: "waiting" },
     { address: "t2", group: "waiting" },
     { address: "t6", group: "focused" },
     { address: "t1", group: "rest" },
     { address: "t3", group: "rest" },
+    { address: "t4", group: "rest" },
   ]);
 });
 
 test("a focused agent that also waits stays in the first group", () => {
-  const rows = orderAgents([agent("t1"), agent("t2", "blocked", 10), agent("t3", "done")], {
-    askedAt: { t3: 50 },
-    focusedAddress: "t2",
-  });
+  const rows = orderAgents([agent("t1"), agent("t2", "blocked", 10), agent("t3", "done")], { focusedAddress: "t2" });
   assert.deepEqual(rows, [
-    { address: "t3", group: "waiting" },
     { address: "t2", group: "waiting" },
     { address: "t1", group: "rest" },
+    { address: "t3", group: "rest" },
   ]);
 });
 

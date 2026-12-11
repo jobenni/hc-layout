@@ -14,7 +14,6 @@ const SCRIPT = fileURLToPath(new URL("../../mods/benni-cockpit/tools/deleg.py", 
 const PYTHON = execFileSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).trim();
 const GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const TERMINAL = "cockpit-test-0000";
-const SESSION = "c3debd8a-59fb-459c-a2a4-e3e2390948cc";
 
 function baseEnv(box) {
   return {
@@ -28,13 +27,11 @@ function git(box, cwd, ...args) {
   return execFileSync(GIT, args, { cwd, env: baseEnv(box), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-/** A checkout on branch feat/x, pushed to a bare origin, in a temp app folder with a bound terminal. */
+/** A checkout on branch feat/x, pushed to a bare origin, in a temp app folder. */
 function sandbox({ pushed = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "cockpit-deleg-"));
   const box = { root, appDir: join(root, "herdr-app"), home: join(root, "home"), origin: join(root, "origin.git"), repo: join(root, "hc-layout") };
   mkdirSync(box.home);
-  mkdirSync(join(box.appDir, "benni", "cockpit", "terminals"), { recursive: true });
-  writeFileSync(join(box.appDir, "benni", "cockpit", "terminals", `${TERMINAL}.json`), JSON.stringify({ sessionId: SESSION, source: "startup" }));
   git(box, root, "init", "-q", "--bare", box.origin);
   git(box, root, "init", "-q", "-b", "main", box.repo);
   writeFileSync(join(box.repo, "README.md"), "x\n");
@@ -66,7 +63,7 @@ test("deleg create writes one request file and prints its id", () => {
   assert.match(id, /^[0-9a-f]{8}$/);
   assert.deepEqual(readdirSync(requestsDir(box)), [`${id}.json`]);
   const request = JSON.parse(readFileSync(join(requestsDir(box), `${id}.json`), "utf8"));
-  assert.deepEqual(request.from, { session: SESSION, terminal: TERMINAL });
+  assert.deepEqual(request.from, { session: null, terminal: TERMINAL });
   assert.equal(request.machine, "wsl");
   assert.equal(request.command, "npm test -- -k lent");
   assert.equal(request.branch, "feat/x");

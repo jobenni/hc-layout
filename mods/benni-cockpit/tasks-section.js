@@ -8,7 +8,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { appHome, checking, shared, setShared, run } from "herdr";
 import { machineOfKey } from "./machine-files.js";
-import { readTitle } from "./contract.js";
+import { readTitle } from "./titles.js";
 import { createTask, moveInGroup, transition } from "./tasks.js";
 import { changeTasks, changeTask, finishTask, tasksCache } from "./tasks-store.js";
 import {

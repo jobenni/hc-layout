@@ -9,6 +9,7 @@ import { tasksCache, changeTasks, finishTask } from "./tasks-store.js";
 import { createTask, transition, canApply, changeOneTask } from "./tasks.js";
 import { topOfGroup } from "./tasks-view.js";
 import { linkAgents, linkInputs, tasksByMachine, taskKey } from "./task-links.js";
+import { SESSIONS_KEY } from "./claude-sessions.js";
 import { repoOn, titleFromBrief, branchFromTitle, uniqueBranch, isValidBranchName, folderIn, adHocProject } from "./projects.js";
 import { readProjects, readContext } from "./projects-store.js";
 import { worktreeFolder, tabName, newSessionArgv, resumeArgv, primingMessage, randomUuid, claudeChoice } from "./launch-plan.js";
@@ -57,12 +58,11 @@ export const repoNameOf = (mainPath) => mainPath.replace(/\/+$/, "").split("/").
 
 export class Launcher {
   /**
-   * agentsModel(): the worker's shared("benni.cockpit.agents"). onUnseenFailure(requestId): a launch
+   * onUnseenFailure(requestId): a launch
    * failed while no dialog showed it (its toast is posted). runOther(request): runs a request of a
    * kind that is not about tasks (the recording chains' "record-…").
    */
-  constructor({ agentsModel, onUnseenFailure = () => {}, runOther = async () => null }) {
-    this.agentsModel = agentsModel;
+  constructor({ onUnseenFailure = () => {}, runOther = async () => null }) {
     this.onUnseenFailure = onUnseenFailure;
     this.runOther = runOther;
     this.busy = new Set(); // task keys with an operation under way
@@ -132,8 +132,7 @@ export class Launcher {
   }
 
   links() {
-    const model = this.agentsModel();
-    return linkAgents(linkInputs(agents(), model && typeof model === "object" ? model : {}), tasksByMachine(tasksCache()));
+    return linkAgents(linkInputs(agents(), { spaces: spaces(), terminals: terminals(), sessions: shared(SESSIONS_KEY) ?? {} }), tasksByMachine(tasksCache()));
   }
 
   /** The live agent of a task: the one linked to it, else the terminal started with its session (sessionToFind). */
