@@ -54,7 +54,7 @@ export const machineLabel = (machineKey) => machineKey || "Cet ordinateur";
 export const issueBranch = (issue) => branchFromTitle(`issue-${issue.number}-`, issue.title, "").replace(/-$/, "");
 
 /** The skills the dialog offers to put before Claude's first message. */
-export const LAUNCH_SKILLS = ["/grill-with-docs", "/ultracode", "/grill-with-ui", "/fix"];
+export const LAUNCH_SKILLS = ["/grill-with-docs", "/ultracode", "/grill-with-ui", "/fix", "/poteto-mode"];
 
 /** Whether the launch makes a worktree: what the dialog chose (`worktreeChoice`), else the project's setting. */
 export const usesWorktree = (project, worktreeChoice = null) => (typeof worktreeChoice === "boolean" ? worktreeChoice : project?.worktree !== false);
