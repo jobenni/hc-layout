@@ -5,7 +5,7 @@
 // French reason when it does not apply.
 //
 // A chain: { id, meeting, source ("presentiel" | "teams"), state, startedAt, recordedMs, queuedAt,
-//   terminal (address of its capture or transcription terminal), audioDeleted, notesExisted,
+//   terminal (address of its capture, transcription or write session terminal), writeStartedAt, audioDeleted, notesExisted,
 //   writeAttempt (failed writes so far), error }.
 // States: recording → queued → transcribing → drafting → ready → sending, then the chain is gone.
 //   interrupted: the capture ended on its own, its audio kept until Johan transcribes or abandons;
@@ -66,8 +66,11 @@ export const validate = (chains, id) => move(chains, id, ["ready"], () => ({ sta
  * landed, so Réessayer sends the same key again.
  */
 export const writeFailed = (chains, id, reason, { refused = false } = {}) => move(chains, id, ["sending"], (chain) => ({
-  state: "failed", error: reason, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
+  state: "failed", terminal: null, error: reason, writeAttempt: (chain.writeAttempt ?? 0) + (refused ? 1 : 0),
 }));
+
+/** The write's Claude session runs in terminal `terminal` since `now`. */
+export const writeStarted = (chains, id, terminal, now) => move(chains, id, ["sending"], () => ({ terminal, writeStartedAt: now }));
 
 /**
  * db_write's idempotencyKey for the chain's write: the same until a write is refused, so a write
@@ -82,7 +85,7 @@ const without = (chains, id) => chains.filter((chain) => chain.id !== id);
  * whether the meeting already had notes, the fiche then following them) }.
  */
 export function sent(chains, id, { notesExisted }) {
-  const ended = move(chains, id, ["sending"], () => ({ notesExisted: Boolean(notesExisted) })).find((chain) => chain.id === id);
+  const ended = move(chains, id, ["sending"], () => ({ terminal: null, notesExisted: Boolean(notesExisted) })).find((chain) => chain.id === id);
   return { chains: without(chains, id), chain: ended };
 }
 
@@ -126,7 +129,7 @@ export const RESTARTED_WHILE_SENDING = "Herdr a redémarré pendant l'envoi : v�
 /**
  * At the worker's start: a capture or transcription whose terminal is still in `liveTerminals`
  * goes on; a capture without one is interrupted (its length unknown), a transcription without one
- * queues again in its place, and a write that was under way fails, since it may have landed.
+ * queues again in its place, and a write whose Claude session is gone fails, since it may have landed.
  * Drafts under way are simply run again.
  */
 export function afterRestart(chains, liveTerminals) {
@@ -134,7 +137,7 @@ export function afterRestart(chains, liveTerminals) {
     const alive = chain.terminal && liveTerminals.has(chain.terminal);
     if (chain.state === "recording" && !alive) return { ...chain, state: "interrupted", terminal: null, recordedMs: null, error: RESTARTED_WHILE_RECORDING };
     if (chain.state === "transcribing" && !alive) return { ...chain, state: "queued", terminal: null };
-    if (chain.state === "sending") return { ...chain, state: "failed", error: RESTARTED_WHILE_SENDING };
+    if (chain.state === "sending" && !alive) return { ...chain, state: "failed", terminal: null, error: RESTARTED_WHILE_SENDING };
     return chain;
   });
 }

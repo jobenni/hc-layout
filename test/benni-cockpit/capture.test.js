@@ -56,9 +56,16 @@ test("the transcription runs whisper-cli in French on the chain's audio, writing
 test("hc's run answer gives the terminal's address; its get answer whether it still runs and how it ended", () => {
   assert.equal(runAddressOf('{"address":"t1x2","argv":["ffmpeg"],"state":"live"}\n'), "t1x2");
   assert.throws(() => runAddressOf("error: no such program"), { message: "hc run a échoué : error: no such program" });
-  assert.deepEqual(terminalOutcomeOf('{"address":"t9","state":"live","exit_code":null,"reason":null}'), { live: true, exitCode: null, reason: null });
-  assert.deepEqual(terminalOutcomeOf('{"address":"t9","state":"finished","exit_code":1,"reason":"exited"}'), { live: false, exitCode: 1, reason: "exited" });
+  assert.deepEqual(terminalOutcomeOf('{"address":"t9","state":"live","exit_code":null,"reason":null}'), { live: true, exitCode: null, reason: null, status: null, turn: 0 });
+  assert.deepEqual(terminalOutcomeOf('{"address":"t9","state":"finished","exit_code":1,"reason":"exited"}'), { live: false, exitCode: 1, reason: "exited", status: null, turn: 0 });
   assert.equal(terminalOutcomeOf("not json"), null);
+});
+
+test("an agent's status and turn come with its outcome, whether hc gives the status as a word or as a report", () => {
+  assert.deepEqual(terminalOutcomeOf('{"state":"live","exit_code":null,"reason":null,"status":"blocked","turn":0}'),
+    { live: true, exitCode: null, reason: null, status: "blocked", turn: 0 });
+  assert.deepEqual(terminalOutcomeOf('{"state":"live","status":{"app":"claude-code","msg":"fait","state":"done"},"turn":1}'),
+    { live: true, exitCode: null, reason: null, status: "done", turn: 1 });
 });
 
 test("a program's failure is told by its first error line, else its last line", () => {

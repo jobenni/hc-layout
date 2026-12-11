@@ -1,0 +1,77 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeSessionRunArgs, writeSessionVerdict, TRUST_NEEDED, WRITE_SESSION_TIMEOUT_MS } from "../../mods/benni-cockpit/claude-session.js";
+
+const FOLDER = "/Users/someone/.config/herdr-app/cockpit-recordings/c1";
+const run = (extra = {}) => writeSessionRunArgs({ prompt: "Écris", folder: FOLDER, id: "c1", tools: ["ToolSearch", "mcp__claude-artifacts__db_write"], ...extra });
+const afterDash = (args) => args.slice(args.indexOf("--") + 1);
+
+test("the write runs an interactive claude, never claude -p, in a background hc terminal of the chain's folder", () => {
+  const args = run();
+  assert.deepEqual(args.slice(0, 2), ["run", "--bg"]);
+  assert.ok(args.includes("--no-parent") && args.includes("--no-notify"));
+  assert.equal(args[args.indexOf("--cwd") + 1], FOLDER);
+  assert.equal(args[args.indexOf("--label") + 1], "cockpit.write=c1");
+  const command = afterDash(args);
+  assert.deepEqual(command.slice(0, 3), ["env", "-u", "HC_TERMINAL_ID"]);
+  assert.ok(command.includes("claude"));
+  assert.ok(!command.includes("-p") && !command.includes("--print"));
+  assert.equal(command.at(-1), "Écris");
+});
+
+test("only the tools named run, plus reading the fiche and writing the result file: no other file, no command", () => {
+  const command = afterDash(run());
+  assert.equal(command[command.indexOf("--permission-mode") + 1], "dontAsk");
+  const allowed = command.slice(command.indexOf("--allowedTools") + 1, command.indexOf("--disallowedTools"));
+  assert.deepEqual(allowed, [
+    "ToolSearch", "mcp__claude-artifacts__db_write",
+    `Read(/${FOLDER}/draft.md)`, `Edit(/${FOLDER}/write-result.json)`,
+  ]);
+  const denied = command.slice(command.indexOf("--disallowedTools") + 1, command.lastIndexOf("--"));
+  for (const tool of ["Bash", "NotebookEdit", "WebFetch", "WebSearch"]) assert.ok(denied.includes(tool), tool);
+  assert.ok(!denied.includes("Write") && !denied.includes("Edit"), "a bare Write or Edit would take the result file away");
+});
+
+test("a Claude config dir is passed as CLAUDE_CONFIG_DIR; without one, the shim chooses", () => {
+  const command = afterDash(run({ configDir: "/Users/someone/.claude-work" }));
+  assert.ok(command.indexOf("CLAUDE_CONFIG_DIR=/Users/someone/.claude-work") < command.indexOf("claude"));
+  assert.ok(!afterDash(run()).some((arg) => arg.startsWith("CLAUDE_CONFIG_DIR=")));
+});
+
+const T0 = Date.parse("2026-12-11T10:00:00Z");
+const look = (fields) => ({ outcome: { live: true, exitCode: null, reason: null, status: "working", turn: 1 }, resultText: null, screen: "", startedAt: T0, now: T0 + 30000, ...fields });
+
+test("the result file ends the write, whatever the terminal says", () => {
+  const text = '{"ok": true, "cree": false, "notesExistantes": true}\n';
+  assert.deepEqual(writeSessionVerdict(look({ resultText: text })), { kind: "result", text });
+  assert.deepEqual(writeSessionVerdict(look({ resultText: text, outcome: { live: false, exitCode: 0, status: null, turn: 1 } })), { kind: "result", text });
+});
+
+test("a session still at work, or starting, is waited for", () => {
+  assert.deepEqual(writeSessionVerdict(look({})), { kind: "pending" });
+  assert.deepEqual(writeSessionVerdict(look({ outcome: { live: true, status: "idle", turn: 0 } })), { kind: "pending" });
+  assert.deepEqual(writeSessionVerdict(look({ outcome: null })), { kind: "pending" });
+});
+
+test("the trust dialog of a folder never approved stops the write with what Johan must do once", () => {
+  const screen = " Accessing workspace:\n\n /Users/someone/.config/herdr-app/cockpit-recordings/c1\n\n Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder";
+  const verdict = writeSessionVerdict(look({ outcome: { live: true, status: "blocked", turn: 0 }, screen }));
+  assert.deepEqual(verdict, { kind: "failed", reason: TRUST_NEEDED });
+  assert.match(TRUST_NEEDED, /cockpit-recordings/);
+  assert.doesNotMatch(TRUST_NEEDED, /[—–]/);
+});
+
+test("any other question from Claude stops the write: nobody watches that terminal", () => {
+  assert.deepEqual(writeSessionVerdict(look({ outcome: { live: true, status: "blocked", turn: 1 }, screen: "Allow db_write?" })),
+    { kind: "failed", reason: "Claude attendait une réponse : l'écriture n'a pas abouti" });
+});
+
+test("a turn ended, an error or a session gone without a result file fails, since nothing says it wrote", () => {
+  assert.deepEqual(writeSessionVerdict(look({ outcome: { live: true, status: "done", turn: 1 } })), { kind: "failed", reason: "Claude a fini sans donner de résultat" });
+  assert.deepEqual(writeSessionVerdict(look({ outcome: { live: true, status: "error", turn: 1 } })), { kind: "failed", reason: "Claude s'est arrêté sur une erreur" });
+  assert.deepEqual(writeSessionVerdict(look({ outcome: { live: false, exitCode: 1, status: null, turn: 1 } })), { kind: "failed", reason: "la session Claude s'est fermée (code 1)" });
+});
+
+test("a session that runs too long fails", () => {
+  assert.deepEqual(writeSessionVerdict(look({ now: T0 + WRITE_SESSION_TIMEOUT_MS + 1 })), { kind: "failed", reason: "Claude n'a pas répondu à temps" });
+});

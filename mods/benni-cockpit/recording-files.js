@@ -3,7 +3,7 @@
 // Nothing is kept once a chain ends. The file system is given by the caller:
 //   { list(folder) → names ([] when missing), remove(path), removeFolder(folder), makeFolder(folder) }.
 
-export const CHAIN_FILES = { audio: "audio.wav", transcript: "transcript.txt", draft: "draft.md" };
+export const CHAIN_FILES = { audio: "audio.wav", transcript: "transcript.txt", draft: "draft.md", writeResult: "write-result.json" };
 
 /** The recordings root's folder under the app's folder (outside benni/, which the worker watches). */
 export const RECORDINGS_FOLDER = "cockpit-recordings";

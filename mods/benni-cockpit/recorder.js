@@ -1,6 +1,8 @@
 // The worker's recording chains: reads the day's agenda, captures a meeting with ffmpeg in its own
-// hc terminal, transcribes it with whisper-cli (one at a time), drafts the fiche and writes it into
-// the artefact with `claude -p`, and deletes every file once it is no longer needed. Requests come
+// hc terminal, transcribes it with whisper-cli (one at a time), drafts the fiche with `claude -p`,
+// writes it into the artefact with an interactive Claude session in its own hc terminal (the
+// claude-artifacts server is not loaded in `claude -p`), and deletes every file once it is no
+// longer needed. Requests come
 // through shared("benni.cockpit.requests") (kinds "record-…"); the state is published in
 // shared("benni.cockpit.recording") and shared("benni.cockpit.agenda"). Neither ever holds a
 // transcript or a fiche: those stay in the chain's folder.
@@ -13,9 +15,10 @@ import {
   terminalOutcomeOf, failureLineOf, keptAtRestart, forgetCommands, killLeftNothingRunning,
 } from "./capture.js";
 import { consigneOf, fichePrompt, ficheText, writePrompt, parseWriteResult, WRITE_TOOLS, COCKPIT_ARTIFACT } from "./fiche.js";
+import { writeSessionRunArgs, writeSessionVerdict } from "./claude-session.js";
 import {
   startRecording, captureStarted, stopRecording, recordingEnded, transcribeCaptured, nextToTranscribe, startTranscription,
-  transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, retry, markSent, abandon, afterRestart,
+  transcribed, transcriptionFailed, drafted, draftFailed, validate, sent, writeFailed, writeStarted, retry, markSent, abandon, afterRestart,
   chainsSignal, writeKey, chainNotice,
 } from "./recording.js";
 import { CHAIN_FILES, RECORDINGS_FOLDER, chainFolder, chainFile, prepareChainFolder, deleteAudio, deleteChainFiles, leftoverChains } from "./recording-files.js";
@@ -353,9 +356,9 @@ export class Recorder {
   }
 
   /**
-   * Every few seconds while a capture or a transcription runs: a capture that ended on its own is
-   * interrupted (or dropped when it never started), a finished transcription deletes the audio and
-   * starts the draft.
+   * Every few seconds while a capture, a transcription or a write runs: a capture that ended on its
+   * own is interrupted (or dropped when it never started), a finished transcription deletes the
+   * audio and starts the draft, a write session that answered or stopped ends the write.
    */
   async watch() {
     if (this.watching) return;
@@ -367,6 +370,7 @@ export class Recorder {
         if (!outcome) continue;
         if (chain.state === "recording") await this.watchCapture(chain, outcome);
         else if (chain.state === "transcribing") await this.watchTranscription(chain, outcome);
+        else if (chain.state === "sending") await this.watchWrite(chain, outcome);
       }
     } finally {
       this.watching = false;
@@ -453,7 +457,10 @@ export class Recorder {
     }
   }
 
-  /** The validated fiche (draft.md) into reunions/<meeting id> of the artefact, then every file goes. */
+  /**
+   * The validated fiche (draft.md) into reunions/<meeting id> of the artefact: starts the write's
+   * Claude session; watchWrite ends the write when the session answers.
+   */
   async write(chainId) {
     if (this.writing.has(chainId)) return;
     this.writing.add(chainId);
@@ -461,23 +468,47 @@ export class Recorder {
     try {
       const chain = this.chain(chainId);
       const config = await this.config();
-      const [program, args] = claudePrintCommand({
-        prompt: writePrompt({ slug: config.artifact ?? COCKPIT_ARTIFACT, meeting: chain.meeting, now: new Date().toISOString(), key: writeKey(chain) }),
-        allowedTools: WRITE_TOOLS,
-        configDir: config.claudeConfigDir,
-        stdinFile: chainFile(root, chainId, CHAIN_FILES.draft),
+      const resultPath = chainFile(root, chainId, CHAIN_FILES.writeResult);
+      await shellFiles.remove(resultPath);
+      const prompt = writePrompt({
+        slug: config.artifact ?? COCKPIT_ARTIFACT, meeting: chain.meeting, now: new Date().toISOString(), key: writeKey(chain),
+        draftPath: chainFile(root, chainId, CHAIN_FILES.draft), resultPath,
       });
-      const { notesExisted } = parseWriteResult(printedResult(await exec(program, args, { cwd: chainFolder(root, chainId), timeout: CLAUDE_TIMEOUT_MS })));
-      const ended = sent(this.chains, chainId, { notesExisted });
-      this.chains = ended.chains;
-      this.publish();
-      await deleteChainFiles(shellFiles, root, chainId).catch((error) => console.log(`benni-cockpit: fichiers de l'enregistrement : ${messageOf(error)}`));
-      notify(chainNotice("sent", ended.chain));
+      const started = await hc(writeSessionRunArgs({ prompt, folder: chainFolder(root, chainId), id: chainId, tools: WRITE_TOOLS, configDir: config.claudeConfigDir }));
+      const address = runAddressOf(started.stdout);
+      if (!this.change((chains) => writeStarted(chains, chainId, address, Date.now()))) await forgetTerminal(address, null);
     } catch (error) {
-      if (this.change((chains) => writeFailed(chains, chainId, messageOf(error), { refused: Boolean(error?.refused) }))) this.toast("write-failed", chainId);
+      if (this.change((chains) => writeFailed(chains, chainId, messageOf(error)))) this.toast("write-failed", chainId);
     } finally {
       this.writing.delete(chainId);
     }
+  }
+
+  /** One look at the write's session: its answer (write-result.json) ends the write, so does its stop. */
+  async watchWrite(chain, outcome) {
+    if (this.writing.has(chain.id) || this.chain(chain.id)?.state !== "sending") return;
+    const root = recordingsRoot();
+    const resultText = await readTextFile(chainFile(root, chain.id, CHAIN_FILES.writeResult)).catch(() => null);
+    const screen = outcome.status === "blocked" ? await terminalOutput(chain.terminal) : "";
+    const verdict = writeSessionVerdict({ outcome, resultText, screen, startedAt: chain.writeStartedAt ?? Date.now(), now: Date.now() });
+    if (verdict.kind === "pending") return;
+    if (!(await forgetTerminal(chain.terminal, outcome.unreadable ? null : outcome))) return;
+    if (verdict.kind === "failed") {
+      if (this.change((chains) => writeFailed(chains, chain.id, verdict.reason))) this.toast("write-failed", chain.id);
+      return;
+    }
+    let notesExisted;
+    try {
+      ({ notesExisted } = parseWriteResult(verdict.text));
+    } catch (error) {
+      if (this.change((chains) => writeFailed(chains, chain.id, messageOf(error), { refused: Boolean(error?.refused) }))) this.toast("write-failed", chain.id);
+      return;
+    }
+    const ended = sent(this.chains, chain.id, { notesExisted });
+    this.chains = ended.chains;
+    this.publish();
+    await deleteChainFiles(shellFiles, root, chain.id).catch((error) => console.log(`benni-cockpit: fichiers de l'enregistrement : ${messageOf(error)}`));
+    notify(chainNotice("sent", ended.chain));
   }
 
   toast(kind, chainId) {

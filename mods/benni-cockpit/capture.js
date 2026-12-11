@@ -96,11 +96,17 @@ export function runAddressOf(stdout) {
   return result.address;
 }
 
-/** { live, exitCode, reason } from `hc get --json` (Terminal), or null when unreadable. */
+/** An agent's status word (idle, working, done, blocked, error): hc gives it bare or in a report. */
+const statusWordOf = (status) => (typeof status === "string" ? status : typeof status?.state === "string" ? status.state : null);
+
+/** { live, exitCode, reason, status, turn } from `hc get --json` (Terminal), or null when unreadable. */
 export function terminalOutcomeOf(stdout) {
   const terminal = firstJsonLine(stdout);
   if (!terminal || typeof terminal.state !== "string") return null;
-  return { live: terminal.state === "live", exitCode: terminal.exit_code ?? null, reason: terminal.reason ?? null };
+  return {
+    live: terminal.state === "live", exitCode: terminal.exit_code ?? null, reason: terminal.reason ?? null,
+    status: statusWordOf(terminal.status), turn: Number.isInteger(terminal.turn) ? terminal.turn : 0,
+  };
 }
 
 /** Whether a chain keeps its terminal when the worker starts: live, or unreadable (null) for now, then watched. */

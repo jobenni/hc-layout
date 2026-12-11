@@ -56,7 +56,7 @@ test("a meeting the artefact has no document for gets the document the artefact 
 });
 
 test("the write prompt reads reunions/<id> first, updates notes with ifVersion when it exists, and creates it with merge only when absent", () => {
-  const prompt = writePrompt({ slug: "slug-artefact", meeting: MEETING, now: NOW, key: "cockpit-write-c1-0" });
+  const prompt = writePrompt({ slug: "slug-artefact", meeting: MEETING, now: NOW, key: "cockpit-write-c1-0", draftPath: "/r/c1/draft.md", resultPath: "/r/c1/write-result.json" });
   assert.match(prompt, /db_get, slug slug-artefact, path "reunions\/ev-0000000000000001"/);
   assert.match(prompt, /"op": "update", "path": "reunions\/ev-0000000000000001", "data": \{"notes": <nouvelles notes>, "maj_le": "2026-12-10T15:00:00.000Z"\}, "ifVersion": <version lue/);
   assert.match(prompt, /"op": "merge"/);
@@ -64,7 +64,9 @@ test("the write prompt reads reunions/<id> first, updates notes with ifVersion w
   assert.match(prompt, /sans les blancs de fin, puis une ligne vide, puis la fiche/);
   assert.match(prompt, /idempotencyKey "cockpit-write-c1-0"/);
   assert.match(prompt, /"evenement_id":"o1"/);
-  assert.match(prompt, /entrée standard/);
+  assert.match(prompt, /Lis la fiche validée dans \/r\/c1\/draft\.md avec Read/);
+  assert.doesNotMatch(prompt, /entrée standard/);
+  assert.match(prompt, /écris avec Write, en dernier, dans \/r\/c1\/write-result\.json une seule ligne JSON/);
   assert.match(prompt, /Réponds en français, sans tiret cadratin, sans inventer de faits\./);
   assert.doesNotMatch(prompt, DASHES);
   assert.ok(WRITE_TOOLS.includes("mcp__claude-artifacts__db_write"));

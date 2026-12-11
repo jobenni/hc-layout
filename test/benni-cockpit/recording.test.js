@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   startRecording, stopRecording, nextToTranscribe, startTranscription, transcribed, drafted, validate, writeFailed, retry, sent, markSent,
   transcriptionFailed, draftFailed, recordingEnded, transcribeCaptured, abandon, captureStarted, afterRestart, chainsSignal, writeKey, chainNotice,
+  writeStarted,
 } from "../../mods/benni-cockpit/recording.js";
 
 const MEETING = { meetingId: "ev-0000000000000001", outlookId: "o1", title: "Point hebdo", start: "2026-12-10T13:00:00.000Z", end: "2026-12-10T13:45:00.000Z" };
@@ -109,6 +110,21 @@ test("after a restart, a capture or transcription whose terminal still lives goe
   assert.deepEqual([stateOf("x2").state, stateOf("x2").terminal, stateOf("x2").queuedAt], ["queued", null, T0 + 1 + 60000]);
   assert.equal(stateOf("c1").state, "failed");
   assert.match(stateOf("c1").error, /vérifie les notes de la réunion avant de réessayer/);
+});
+
+test("a write whose Claude session still lives goes on after a restart; one whose session is gone fails, its terminal let go", () => {
+  const writing = writeStarted(validate(readyChain(), "c1"), "c1", "t7");
+  assert.deepEqual([writing[0].state, writing[0].terminal], ["sending", "t7"]);
+  assert.deepEqual(afterRestart(writing, new Set(["t7"])), writing);
+  const gone = afterRestart(writing, new Set());
+  assert.deepEqual([gone[0].state, gone[0].terminal], ["failed", null]);
+});
+
+test("the write's session terminal is let go when the write fails or lands", () => {
+  const writing = writeStarted(validate(readyChain(), "c1"), "c1", "t7");
+  assert.equal(writeFailed(writing, "c1", "x")[0].terminal, null);
+  assert.equal(sent(writing, "c1", { notesExisted: false }).chain.terminal, null);
+  assert.throws(() => writeStarted(readyChain(), "c1", "t7"), /Étape impossible/);
 });
 
 test("the tab bar's signal lists each chain's id, state, meeting title and start", () => {

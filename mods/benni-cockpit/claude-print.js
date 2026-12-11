@@ -1,5 +1,6 @@
-// How the recording chain asks `claude -p` for the day's agenda, a fiche and its write into the
-// artefact: the program line for herdr's exec, and the text of its `--output-format json` answer.
+// How the recording chain asks `claude -p` for the day's agenda and a fiche (the write into the
+// artefact runs in an interactive session: claude-session.js): the program line for herdr's exec, and
+// the text of its `--output-format json` answer.
 // Plain values in and out.
 
 // Tools no step needs: nothing it runs may change a file or run a command.
