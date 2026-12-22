@@ -1,12 +1,11 @@
 # hc-layout
 
-Le layout Herdr « benni » et ses mods. L'API des mods est décrite dans `~/.config/herdr-app/AGENTS.md` et `herdr.d.ts` : lis-les avant d'appeler une fonction `herdr` que tu ne connais pas.
+Les layouts Herdr « benni » et « T3 Code » (`layouts/t3-code.json`, mod `benni-code`) et leurs mods. L'API des mods est décrite dans `~/.config/herdr-app/AGENTS.md` et `herdr.d.ts` : lis-les avant d'appeler une fonction `herdr` que tu ne connais pas.
 
 ## Après chaque modification d'un mod
 
 1. `herdr-app check mods/<mod>` doit passer.
-2. **Mets `RECIPE.md` à jour** dans le même commit : c'est le brief à partir duquel un autre agent reconstruit le layout, donc tout ce qui se voit, se clique ou s'appelle (`herdr`, programmes, art, localStorage) doit y être, avec les valeurs exactes. Format : section « RECIPE.md » de `AGENTS.md`.
-3. **Applique en live à la fin du tour.** Le Herdr qui tourne charge `~/.config/herdr-app/mods/<mod>/`, pas ce dépôt. Pour chaque fichier modifié :
+2. **Applique en live à la fin du tour.** Le Herdr qui tourne charge `~/.config/herdr-app/mods/<mod>/`, pas ce dépôt. Pour chaque fichier modifié :
    - compare la copie live au `HEAD` du dépôt ; si elle diffère, elle a été modifiée à la main : demande avant de l'écraser ;
    - sauvegarde-la en `<fichier>.bak-<sujet>-<AAAAMMJJ>` à côté ;
    - copie le fichier, puis vérifie avec `diff -q`.

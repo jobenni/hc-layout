@@ -11,7 +11,7 @@ const READ_TIMEOUT_MS = 20000;
 const TAB_LOST_AFTER_MS = 60000;
 const RESTING_STATUSES = new Set(["idle", "done"]);
 const QUICK_TURN_GRACE_MS = 20000;
-// Through the user's own shell, as gh-issues does, so a `claude` function or alias in their rc file applies.
+// Through the user's own shell, as benni-cockpit's launches do, so a `claude` function or alias in their rc file applies.
 const CLAUDE_VIA_LOGIN_SHELL = [
   'case "${SHELL##*/}" in',
   '  fish) exec "$SHELL" -c \'claude $argv\' -- "$@" ;;',
@@ -56,7 +56,7 @@ async function readJson(machine, args) {
   return JSON.parse(result.stdout);
 }
 
-// Like the shipped New worktree dialog and gh-issues: Herdr's worktrees.directory, ~ being the machine's home.
+// Like the shipped New worktree dialog and benni-cockpit: Herdr's worktrees.directory, ~ being the machine's home.
 async function worktreesDirectory(machine) {
   let directory = "~/.herdr/worktrees";
   try { directory = JSON.parse(await readTextFile(`${appHome()}/settings.json`) ?? "{}")?.worktrees?.directory ?? directory; } catch {}

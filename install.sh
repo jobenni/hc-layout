@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Installe le layout Benni et ses mods dans Herdr, puis l'active.
+# Installe les layouts Benni et T3 Code et leurs mods dans Herdr, et montre Benni si aucun des deux n'est affiché.
 #   ./install.sh                 depuis un clone du dépôt
 #   HERDR_APP_HOME=... ./install.sh   pour viser un autre dossier Herdr
 set -euo pipefail
 
 REPO_URL="https://github.com/jobenni/hc-layout.git"
-LAYOUT_NAME="benni"
-MODS=(benni-spaces benni-settings benni-toast tabs-graph gh-issues git-graph claude-workflow benni-routines)
+DEFAULT_LAYOUT="benni"
+LAYOUTS=(benni t3-code)
+THEMES=(t3-code t3-code-light)
+T3_KEYS_SECTION="layout:t3-code"
+MODS=(benni-pane benni-spaces benni-settings benni-toast tabs-graph gh-issues git-graph claude-workflow benni-routines benni-wsl benni-cockpit benni-code)
 
 APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 BACKUP_DIR="$APP_HOME/backups/hc-layout-$(date +%Y%m%d-%H%M%S)"
@@ -18,7 +21,7 @@ die()  { printf '\033[1;31mxx\033[0m  %s\n' "$*" >&2; exit 1; }
 find_source_dir() {
   local script_dir
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
-  if [[ -n "$script_dir" && -f "$script_dir/layouts/$LAYOUT_NAME.json" ]]; then
+  if [[ -n "$script_dir" && -f "$script_dir/layouts/$DEFAULT_LAYOUT.json" ]]; then
     echo "$script_dir"
     return
   fi
@@ -41,7 +44,7 @@ check_prerequisites() {
 backup_if_different() {
   local source="$1" target="$2" relative="$3"
   [[ -e "$target" ]] || return 0
-  diff -rq -x 'gpui-kit.d.ts' -x 'types' "$source" "$target" >/dev/null 2>&1 && return 0
+  diff -rq -x 'gpui-kit.d.ts' -x 'types' -x '.images' "$source" "$target" >/dev/null 2>&1 && return 0
   mkdir -p "$BACKUP_DIR/$(dirname "$relative")"
   cp -R "$target" "$BACKUP_DIR/$relative"
   say "Sauvegarde de $relative dans $BACKUP_DIR"
@@ -62,13 +65,44 @@ install_mod() {
   say "Mod $mod installé"
 }
 
-install_layout() {
-  local source_dir="$1"
-  local source="$source_dir/layouts/$LAYOUT_NAME.json" target="$APP_HOME/layouts/$LAYOUT_NAME.json"
-  backup_if_different "$source" "$target" "layouts/$LAYOUT_NAME.json"
-  mkdir -p "$APP_HOME/layouts"
+install_file() {
+  local source="$1/$2" target="$APP_HOME/$2"
+  backup_if_different "$source" "$target" "$2"
+  mkdir -p "$(dirname "$target")"
   cp "$source" "$target"
-  say "Layout $LAYOUT_NAME installé"
+  say "$2 installé"
+}
+
+merged_keys() {
+  local theirs="$1" ours="$2"
+  if command -v jq >/dev/null; then
+    jq --slurpfile ours "$ours" '. + $ours[0]' "$theirs"
+  else
+    python3 -I - "$theirs" "$ours" <<'PY'
+import json, sys
+with open(sys.argv[1]) as theirs, open(sys.argv[2]) as ours:
+    print(json.dumps({**json.load(theirs), **json.load(ours)}, indent=2))
+PY
+  fi
+}
+
+# Une section déjà là appartient à la personne, qui a pu y changer ou couper des touches : elle reste telle quelle.
+install_t3_keys() {
+  local ours="$1/keys-t3-code.json" target="$APP_HOME/keys.json" merged
+  if [[ ! -f "$target" ]]; then
+    warn "pas de keys.json : lance Herdr, puis relance l'installation pour avoir les raccourcis de T3 Code"
+    return
+  fi
+  grep -qF "\"$T3_KEYS_SECTION\"" "$target" && return
+  if ! merged="$(merged_keys "$target" "$ours" 2>/dev/null)" || [[ -z "$merged" ]]; then
+    warn "raccourcis de T3 Code non ajoutés : keys.json est illisible, ou ni jq ni python3 ne sont installés"
+    return
+  fi
+  mkdir -p "$BACKUP_DIR"
+  cp "$target" "$BACKUP_DIR/keys.json"
+  printf '%s\n' "$merged" >"$target.new"
+  mv "$target.new" "$target"
+  say "Raccourcis de T3 Code ajoutés à keys.json"
 }
 
 set_layout_in_shared_json() {
@@ -77,9 +111,9 @@ set_layout_in_shared_json() {
   if command -v jq >/dev/null; then
     local tmp
     tmp="$(mktemp)"
-    jq --arg name "$LAYOUT_NAME" '.layout = $name' "$shared" >"$tmp" && mv "$tmp" "$shared"
+    jq --arg name "$DEFAULT_LAYOUT" '.layout = $name' "$shared" >"$tmp" && mv "$tmp" "$shared"
   elif command -v python3 >/dev/null; then
-    python3 -I - "$shared" "$LAYOUT_NAME" <<'PY'
+    python3 -I - "$shared" "$DEFAULT_LAYOUT" <<'PY'
 import json, sys
 path, name = sys.argv[1], sys.argv[2]
 with open(path) as f:
@@ -89,10 +123,10 @@ with open(path, "w") as f:
     json.dump(data, f)
 PY
   else
-    warn "ni jq ni python3 : choisis le layout « $LAYOUT_NAME » à la main dans Herdr"
+    warn "ni jq ni python3 : choisis le layout « $DEFAULT_LAYOUT » à la main dans Herdr"
     return
   fi
-  say "Layout $LAYOUT_NAME choisi pour le prochain lancement de Herdr"
+  say "Layout $DEFAULT_LAYOUT choisi pour le prochain lancement de Herdr"
 }
 
 record_installed_commit() {
@@ -101,9 +135,28 @@ record_installed_commit() {
   printf '{"repo":"%s","commit":"%s","installed_at":"%s"}\n' "$REPO_URL" "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$APP_HOME/hc-layout.json"
 }
 
+shown_layout() {
+  local shared="$APP_HOME/shared.json"
+  [[ -f "$shared" ]] || return 0
+  if command -v jq >/dev/null; then
+    jq -r '.layout // empty' "$shared" 2>/dev/null || true
+  elif command -v python3 >/dev/null; then
+    python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("layout") or "")' "$shared" 2>/dev/null || true
+  fi
+}
+
+# Une mise à jour lancée depuis T3 Code doit y rester.
 activate_layout() {
-  if command -v herdr-app >/dev/null && herdr-app do layout.switch --name "$LAYOUT_NAME" >/dev/null 2>&1; then
-    say "Layout $LAYOUT_NAME affiché dans la fenêtre ouverte"
+  local shown layout
+  shown="$(shown_layout)"
+  for layout in "${LAYOUTS[@]}"; do
+    if [[ "$layout" == "$shown" ]]; then
+      say "Layout $shown gardé"
+      return
+    fi
+  done
+  if command -v herdr-app >/dev/null && herdr-app do layout.switch --name "$DEFAULT_LAYOUT" >/dev/null 2>&1; then
+    say "Layout $DEFAULT_LAYOUT affiché dans la fenêtre ouverte"
   else
     set_layout_in_shared_json
   fi
@@ -117,7 +170,10 @@ main() {
   for mod in "${MODS[@]}"; do
     install_mod "$source_dir" "$mod"
   done
-  install_layout "$source_dir"
+  local name
+  for name in "${THEMES[@]}"; do install_file "$source_dir" "themes/$name.json"; done
+  for name in "${LAYOUTS[@]}"; do install_file "$source_dir" "layouts/$name.json"; done
+  install_t3_keys "$source_dir"
   record_installed_commit "$source_dir"
   activate_layout
   say "Terminé."

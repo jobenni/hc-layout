@@ -1,0 +1,260 @@
+{
+  "id": "root",
+  "title": "T3 Code",
+  "type": "row",
+  "background": "background",
+  "titlebar": "none",
+  "theme": {
+    "light": "t3-code-light",
+    "dark": "t3-code"
+  },
+  "toast": "benni-code",
+  "traffic_lights": [
+    16,
+    19
+  ],
+  "resizable": true,
+  "divider": {
+    "width": 1,
+    "color": "#00000000",
+    "hover": "accent"
+  },
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "children": [
+    {
+      "id": "sidebar",
+      "type": "block",
+      "content": {
+        "mod": "benni-code",
+        "props": {
+          "role": "sidebar"
+        }
+      },
+      "size": {
+        "px": 272
+      },
+      "min": 208,
+      "max": 480,
+      "window_drag": true
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "divider": {
+        "width": 1,
+        "color": "border",
+        "hover": "accent"
+      },
+      "children": [
+        {
+          "id": "main-stack",
+          "type": "stack",
+          "active": "threads",
+          "children": [
+            {
+              "id": "threads",
+              "type": "row",
+              "divider": {
+                "width": 1,
+                "color": "#00000000",
+                "hover": "accent"
+              },
+              "children": [
+                {
+                  "id": "chat",
+                  "type": "block",
+                  "content": {
+                    "mod": "benni-code",
+                    "props": {
+                      "role": "chat"
+                    }
+                  },
+                  "size": {
+                    "weight": 3
+                  },
+                  "min": 360,
+                  "window_drag": true
+                },
+                {
+                  "id": "panel",
+                  "type": "column",
+                  "size": {
+                    "weight": 2
+                  },
+                  "min": 260,
+                  "max": 1200,
+                  "hidden": true,
+                  "children": [
+                    {
+                      "id": "panel-body",
+                      "type": "stack",
+                      "active": "panel-start",
+                      "children": [
+                        {
+                          "id": "panel-start",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "panel"
+                            }
+                          }
+                        },
+                        {
+                          "id": "diff",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "diff"
+                            }
+                          }
+                        },
+                        {
+                          "id": "files",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "files"
+                            }
+                          }
+                        },
+                        {
+                          "id": "terminals",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "terminals"
+                            }
+                          }
+                        },
+                        {
+                          "id": "subagents",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "subagents"
+                            }
+                          }
+                        },
+                        {
+                          "id": "workflows",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "workflows"
+                            }
+                          }
+                        },
+                        {
+                          "id": "side",
+                          "type": "block",
+                          "content": {
+                            "mod": "benni-code",
+                            "props": {
+                              "role": "side"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "pull-requests",
+              "type": "block",
+              "content": {
+                "mod": "benni-code",
+                "props": {
+                  "role": "pull-requests"
+                }
+              },
+              "window_drag": true
+            },
+            {
+              "id": "issues",
+              "type": "block",
+              "content": {
+                "mod": "benni-code",
+                "props": {
+                  "role": "issues"
+                }
+              },
+              "window_drag": true
+            },
+            {
+              "id": "usage",
+              "type": "block",
+              "content": {
+                "mod": "benni-code",
+                "props": {
+                  "role": "usage"
+                }
+              },
+              "window_drag": true
+            },
+            {
+              "id": "schedule",
+              "type": "block",
+              "content": {
+                "mod": "benni-code",
+                "props": {
+                  "role": "schedule"
+                }
+              },
+              "window_drag": true
+            },
+            {
+              "id": "settings",
+              "type": "block",
+              "content": {
+                "mod": "benni-code",
+                "props": {
+                  "role": "settings"
+                }
+              },
+              "window_drag": true
+            }
+          ]
+        },
+        {
+          "id": "terminal-drawer",
+          "type": "block",
+          "content": {
+            "tab": "active",
+            "pane": {
+              "gap": 1,
+              "border": {
+                "width": 0,
+                "color": "border"
+              },
+              "header": {
+                "content": {
+                  "mod": "pane"
+                },
+                "height": 28,
+                "position": "top",
+                "reveal": "always"
+              }
+            }
+          },
+          "size": {
+            "px": 280
+          },
+          "min": 120,
+          "max": 900,
+          "hidden": true
+        }
+      ]
+    }
+  ]
+}

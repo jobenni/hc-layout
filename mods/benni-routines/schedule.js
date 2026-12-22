@@ -277,6 +277,20 @@ export function formatWhen(time, now = new Date()) {
   return `${DAY_NAMES[date.getDay()]} ${date.getDate()} ${MONTH_NAMES[date.getMonth()]}${year} ${localClockText(date)}`;
 }
 
+/** "Aujourd'hui", "Hier", "jeu. 3 déc.": the day of `time`, for the history's day headings. */
+export function formatDay(time, now = new Date()) {
+  const date = new Date(time);
+  const dayDiff = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000);
+  if (dayDiff === 0) return "Aujourd'hui";
+  if (dayDiff === 1) return "Demain";
+  if (dayDiff === -1) return "Hier";
+  const year = date.getFullYear() !== now.getFullYear() ? ` ${date.getFullYear()}` : "";
+  return `${DAY_NAMES[date.getDay()]} ${date.getDate()} ${MONTH_NAMES[date.getMonth()]}${year}`;
+}
+
+/** "09:05": the local time of `time`. */
+export const formatClock = (time) => localClockText(new Date(time));
+
 export function formatDuration(ms) {
   if (!(ms >= 0)) return "";
   const seconds = Math.round(ms / 1000);

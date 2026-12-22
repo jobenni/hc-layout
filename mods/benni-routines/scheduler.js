@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { notify, openOverlay, closeOverlay, nextCommand, checking, layout, settings, shared, setShared, machines, exec } from "herdr";
+import { notify, nextCommand, checking, shared, setShared, machines, exec, panes, run } from "herdr";
 import { readStore, readAllStores, changeRuns, newId, syncStore, storeState, clockOf, readUtcOffset, publishUtcOffset, publishNextRuns } from "./store.js";
 import { compileSchedule, startOfMinute } from "./schedule.js";
 import { startRun, followRunningRuns, purgeOldRuns } from "./runs.js";
@@ -46,30 +46,16 @@ async function cleanClaims(machine) {
   await exec("find", [dir, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-mmin", `+${CLAIMS_KEPT_MINUTES}`, "-exec", "rmdir", "{}", "+"], { on: machine });
 }
 
+/** The Routines screen's pane, wherever it is (the scheduler is a floating block, not a pane). */
+export function findScreenPane() {
+  return panes().find((p) => p.mod === "benni-routines") ?? null;
+}
+
 export function screenTarget() {
   const target = shared(SCREEN_TARGET_KEY);
   if (typeof target === "string") return { machine: null, run: target, routine: null };
   if (!target || typeof target !== "object") return null;
   return { machine: machineOfKey(target.machine ?? ""), run: target.run ?? null, routine: target.routine ?? null };
-}
-
-function findNode(node, id) {
-  if (!node || typeof node !== "object") return null;
-  if (node.id === id) return node;
-  for (const child of node.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** The work column (tab bar and body) in window pixels: everything right of the sidebar. */
-export function workColumnBounds() {
-  const zoom = Number(settings().zoom) || 1;
-  const sidebar = findNode(layout(), "sidebar");
-  const left = (sidebar && !sidebar.hidden ? sidebar.size?.px ?? 268 : 0) * zoom;
-  const viewport = globalThis.window.viewport_size();
-  return { x: left, y: 0, width: viewport.width - left, height: viewport.height, zoom, viewport };
 }
 
 /**
@@ -79,7 +65,6 @@ export function workColumnBounds() {
  */
 export class RoutineScheduler {
   init(cx) {
-    this.screen = null;
     this.machineStates = new Map(); // machineKey -> what this client knows of that machine's scheduling
     if (checking()) return;
     this.syncAll(cx);
@@ -255,21 +240,11 @@ export class RoutineScheduler {
     });
   }
 
-  /** The screen covers the whole work column (tab bar and body); the sidebar stays visible. */
+  /** The screen is a tab whose only pane is this mod, in the shown space; one at a time: an open one is shown. */
   openScreen(target) {
-    if (this.screen) closeOverlay(this.screen);
-    const area = workColumnBounds();
-    this.screen = openOverlay({
-      mod: "benni-routines",
-      kind: "window",
-      frame: "none",
-      // One screen at a time, even across a reload of this mod that forgot `this.screen`.
-      key: "benni-routines-screen",
-      props: { role: "screen", target, viewport: area.viewport, x: area.x },
-      at: { x: Math.round(area.x), y: 0 },
-      width: Math.round(area.width / area.zoom),
-      height: Math.round(area.height / area.zoom),
-    });
+    const shown = findScreenPane();
+    if (shown) { run("pane.focus", { pane: shown.pane }); return; }
+    run("tab.new", { name: "Routines", mod: "benni-routines", props: { role: "screen", target } });
   }
 
   render() {

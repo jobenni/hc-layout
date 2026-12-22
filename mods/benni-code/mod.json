@@ -1,0 +1,56 @@
+{
+  "place": "none",
+  "title": "Code",
+  "palette": [
+    {
+      "title": "Threads : nouveau",
+      "command": "benni-code.new-thread",
+      "words": "claude session conversation"
+    },
+    {
+      "title": "Threads : rechercher",
+      "command": "benni-code.search",
+      "words": "claude session conversation"
+    },
+    {
+      "title": "Threads : palette",
+      "command": "benni-code.palette",
+      "words": "claude session projet action chercher"
+    },
+    {
+      "title": "Threads : aller à celui qui t'attend",
+      "command": "benni-code.next-waiting",
+      "words": "suivant approbation question"
+    },
+    {
+      "title": "Threads : annuler la dernière action",
+      "command": "benni-code.undo",
+      "words": "classer veille archiver"
+    },
+    {
+      "title": "Threads : afficher ou masquer les détails",
+      "command": "benni-code.toggle-details",
+      "words": "contexte session carte"
+    },
+    {
+      "title": "Threads : arrêter Claude",
+      "command": "benni-code.stop",
+      "words": "interrompre session"
+    },
+    {
+      "title": "Threads : revenir au précédent vu",
+      "command": "benni-code.recent-thread",
+      "words": "récent visité alterner"
+    },
+    {
+      "title": "Threads : zone suivante",
+      "command": "benni-code.next-area",
+      "words": "focus clavier"
+    },
+    {
+      "title": "Threads : nouveau, sans projet",
+      "command": "benni-code.new-thread-free",
+      "words": "provisoire essai"
+    }
+  ]
+}

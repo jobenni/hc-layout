@@ -1,0 +1,7 @@
+[AVFoundation indev @ 0x7b47018180] AVFoundation video devices:
+[AVFoundation indev @ 0x7b47018180] AVFoundation audio devices:
+[AVFoundation indev @ 0x7b47018180] [0] BlackHole 2ch  [uid:BlackHole2ch_UID]
+[AVFoundation indev @ 0x7b47018180] [1] Microsoft Teams Audio  [uid:MSLoopbackDriverDevice_UID]
+[in#0 @ 0x7b47020000] Error opening input: Input/output error
+Error opening input file .
+Error opening input files: Input/output error
