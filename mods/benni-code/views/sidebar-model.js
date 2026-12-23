@@ -176,7 +176,8 @@ export function folderState(threads) {
 
 /**
  * The sidebar's groups with their threads. `chosen`, project ids, and `accounts`, config folders, narrow them; empty
- * shows every project that is not hidden. `sideChats` stay out until they wait for the person or a search finds them.
+ * shows every project that is not hidden. `sideChats` stay out until they wait for the person or a search finds them;
+ * a session another program runs, until it ends there or a search finds it.
  * @param {{ threads: ThreadSummary[], projects: { id: string, name: string, hidden: boolean, pinned: boolean }[] }} shell
  */
 export function sidebarGroups(shell, { chosen = [], query = "", now, moves = {}, foundInside = null, grouping = "state", accounts = [], sideChats = [], projectOrder = [], workingApart = true, byName = false }) {
@@ -187,6 +188,7 @@ export function sidebarGroups(shell, { chosen = [], query = "", now, moves = {},
     const owner = projects.get(thread.project);
     if (thread.archivedAt || (chosen.length > 0 ? !chosen.includes(thread.project) : owner?.hidden)) continue;
     if (accounts.length > 0 && !accounts.includes(owner?.configDir)) continue;
+    if (query === "" && thread.status.kind === "elsewhere") continue;
     if (query === "" && sideChats.includes(thread.id) && !needsMe(thread)) continue;
     if (query === "" || matchesSearch(thread, owner?.name ?? "", query) || foundInside?.some(({ id }) => id === thread.id)) members.get(groupOf(thread, now, { workingApart })).push(thread);
   }

@@ -134,7 +134,8 @@ test("a session open in another program is shown live, never driven", async () =
   engine.writeSession(id, [{ type: "assistant", uuid: randomUUID(), message: { id: "m1", content: [{ type: "text", text: "suite" }], stop_reason: "end_turn" } }]);
   await engine.threadWhere(id, (value) => said(value).includes("suite"));
   writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId: randomUUID(), status: "busy" }));
-  await engine.threadWhere(id, ({ summary }) => summary.status.kind === "idle");
+  const ended = await engine.threadWhere(id, ({ summary }) => summary.status.kind === "idle");
+  assert.equal(ended.summary.unread, false, "what ends in another program is no news here");
   assert.ok(!engine.claudeCalls().some(({ args }) => args?.includes(id)));
 });
 

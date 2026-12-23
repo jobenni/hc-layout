@@ -69,7 +69,7 @@ test("an engine too busy to answer is not taken for a stopped one, nor replaced 
 
 test("threads fall into the sidebar's groups, archived ones and hidden projects out", () => {
   const groups = sidebarGroups(shell, { now: NOW });
-  assert.deepEqual(groups.map((group) => [group.id, group.threads.length]), [["attention", 4], ["pinned", 1], ["working", 2], ["recent", 5], ["snoozed", 1], ["settled", 2]]);
+  assert.deepEqual(groups.map((group) => [group.id, group.threads.length]), [["attention", 4], ["pinned", 1], ["working", 1], ["recent", 5], ["snoozed", 1], ["settled", 2]]);
   const thread = shell.threads.find((one) => one.id === "t-snooze");
   assert.equal(groupOf(thread, NOW + 6 * 3600000), "recent");
   const hidden = { ...shell, projects: shell.projects.map((one) => ({ ...one, hidden: one.id === "site" })), threads: shell.threads.map((one) => (one.id === "t-done" ? { ...one, archivedAt: "x" } : one)) };

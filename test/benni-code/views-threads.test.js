@@ -35,6 +35,13 @@ test("a failure waits for the person until it is seen, and an idle session elsew
   assert.equal(statusMark(elsewhere("waiting")).label, "Attend ailleurs");
 });
 
+test("a session another program runs stays out of the list, whatever it does, unless a search finds it", () => {
+  const threads = [thread("here"), ...["waiting", "working", "idle"].map((activity) => thread(`there-${activity}`, { kind: "elsewhere", since: iso(NOW), terminal: null, activity }))];
+  const listed = (query) => sidebarGroups({ threads, projects: shell.projects }, { now: NOW, query }).flatMap((group) => group.threads.map(({ id }) => id));
+  assert.deepEqual(listed(""), ["here"]);
+  assert.deepEqual(listed("there-working"), ["there-working"]);
+});
+
 test("the next thread to look at: requests, then failures, then what finished unseen, never the one shown", () => {
   const threads = [thread("done", { kind: "idle" }, { unread: true }), thread("failed", { kind: "failed", at: iso(NOW), message: "" }, { unread: true }), thread("late", waiting(1)), thread("first", waiting(9)), thread("shown", waiting(99))];
   const order = [];

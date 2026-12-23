@@ -199,7 +199,6 @@ export class Threads extends EventEmitter {
       if (is && conversation?.claude && !conversation.busy) await conversation.stop();
       if (!conversation?.claude) await conversation?.follow();
       if (!is && conversation && !conversation.claude) conversation.timeline.settle();
-      if (was?.activity === "working" && is?.activity !== "working") this.finishedUnseen(id);
       conversation?.changed();
       this.publishOne(id);
     }
