@@ -57,7 +57,8 @@ export const dropLine = (side, t) => div().absolute().left(4).right(4).h(2).roun
 
 /**
  * One thread's row, kept between renders: the pointer, a menu or a new name redraw this row alone.
- * `props` are { thread, projectName, card, active, minute, selected, cursor, hasDraft, details, terminals, isWoken, drop, dragging, engine, list }:
+ * `props` are { thread, projectName, isUnderItsProject, card, active, minute, selected, cursor, hasDraft, details, terminals, isWoken, drop, dragging, engine, list }:
+ *   isUnderItsProject  a heading above already names its project: the card does not repeat it
  *   minute    moves its ages on
  *   cursor    the arrows stand on it
  *   keyMenu   { list: ThreadMenu } opened from the keyboard, which the sidebar has; keyField the same for a new title
@@ -192,7 +193,7 @@ export class ThreadRow extends View {
   }
 
   card(t, now, projectName, pullRequest) {
-    const { thread, hasDraft, terminals, isWoken, engine } = this.given;
+    const { thread, isUnderItsProject, hasDraft, terminals, isWoken, engine } = this.given;
     const shows = new Set(this.given.details.split(" "));
     const account = shows.has("account") ? engine.shell?.accounts.find(({ configDir }) => configDir === this.project?.configDir)?.name : null;
     const model = shows.has("model") && thread.model ? modelName(thread.model, this.models) : null;
@@ -200,13 +201,12 @@ export class ThreadRow extends View {
     const branch = shows.has("branch") ? thread.branch : null;
     const count = (glyph, value, hint) => h_flex().id(`${glyph}-${thread.id}`).flex_none().gap(3).items_center().tooltip(hint).child(icon(glyph, 12)).child(String(value));
     const hasFacts = Boolean(branch) || Boolean(model) || Boolean(account) || hasTerminals || isWoken || thread.queued > 0 || thread.runningSubagents > 0 || thread.pullRequest !== null || thread.issues.length > 0 || hasDraft;
-    return v_flex().px(10).py(8)
-      .child(h_flex().h(20).gap(6).items_center()
-        .child(projectTile(projectName))
-        .when(thread.pinnedAt !== null, (el) => el.child(icon("pin", 12, withAlpha(t.faint, 0.8))))
-        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.note).text_color(t.faint).child(projectName))
-        .child(this.corner(t, now)))
-      .child(h_flex().mt(4).h(20).items_center().child(this.title(t)))
+    const firstLine = (tile, words) => h_flex().h(20).gap(6).items_center().children(tile)
+      .when(thread.pinnedAt !== null, (el) => el.child(icon("pin", 12, withAlpha(t.faint, 0.8))))
+      .child(words).child(this.corner(t, now));
+    const projectLine = () => firstLine([projectTile(projectName)], div().flex_1().min_w(0).truncate().text_size(TEXT.note).text_color(t.faint).child(projectName));
+    const heading = isUnderItsProject ? [firstLine([], this.title(t))] : [projectLine(), h_flex().mt(4).h(20).items_center().child(this.title(t))];
+    return v_flex().px(10).py(8).children(heading)
       .when(hasFacts, (el) => el.child(h_flex().mt(2).h(16).gap(6).items_center().text_size(TEXT.note).text_color(t.faint)
         .when(Boolean(branch), (line) => line.child(icon(thread.worktree ? "folder-git-2" : "git-branch", 12)).child(div().min_w(0).truncate().child(branch)))
         .when(Boolean(model), (line) => line.child(icon("cpu", 12)).child(div().flex_none().child(model)))

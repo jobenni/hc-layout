@@ -48,6 +48,25 @@ test("the sidebar groups the threads and a click opens one", async () => {
   await eventually(() => sidebar.engine.shell.threads.find((thread) => thread.id === "t-done").unread === false, "read");
 });
 
+test("a card names its project, except under that project's own heading", async () => {
+  const sidebar = mount(SidebarScreen);
+  await shows(sidebar, "Mettre à jour les dépendances de sécurité");
+  const { shell } = sidebar.engine;
+  const projectOf = (group) => shell.projects.find(({ id }) => id === group.threads[0].project).name;
+  const cardOf = (group) => textOf(find(sidebar.render(context()), `thread-${group.threads[0].id}`));
+  try {
+    sidebar.command("group-by-state", context());
+    const byState = sidebar.groups.find(({ card }) => card);
+    assert.ok(cardOf(byState).includes(projectOf(byState)));
+    sidebar.command("group-by-project", context());
+    const folder = sidebar.groups.find(({ project }) => project !== undefined);
+    assert.ok(!cardOf(folder).includes(projectOf(folder)));
+    assert.ok(cardOf(folder).includes(folder.threads[0].title));
+  } finally {
+    sidebar.command("group-by-state", context());
+  }
+});
+
 test("a conversation shows every kind of item, its queue and its details", async () => {
   openThread("t-work");
   const chat = mount(ChatScreen);

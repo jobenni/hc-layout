@@ -41,7 +41,7 @@ const FOLDED_AT_FIRST = ["snoozed", "settled"];
 const DRAG_FROM_PX = 6;
 const SEARCH_INSIDE_FROM = 3;
 const SEARCH_WAIT_MS = 350;
-const ROW_FACTS = ["projectName", "card", "active", "minute", "selected", "cursor", "hasDraft", "details", "terminals", "isWoken", "drop", "dragging", "keyMenu", "keyField"];
+const ROW_FACTS = ["projectName", "isUnderItsProject", "card", "active", "minute", "selected", "cursor", "hasDraft", "details", "terminals", "isWoken", "drop", "dragging", "keyMenu", "keyField"];
 const SEARCH_CONTEXT = "BenniSidebarSearch";
 const PAGE_OF_ROWS = 8;
 const CLONE_STEPS = { connect: "Connexion", count: "Comptage", compress: "Compression", receive: "Téléchargement", resolve: "Assemblage", checkout: "Écriture des fichiers" };
@@ -445,7 +445,7 @@ export class SidebarScreen {
       for (const thread of this.visibleOf(group)) {
         shown.add(thread.id);
         this.refreshRow({
-          thread, projectName: names.get(thread.project) ?? "Sans projet", card: group.card, active: thread.id === active, minute,
+          thread, projectName: names.get(thread.project) ?? "Sans projet", isUnderItsProject: group.project !== undefined, card: group.card, active: thread.id === active, minute,
           selected: this.selected.has(thread.id) || this.sweep?.ids.includes(thread.id) === true, cursor: thread.id === this.cursor,
           keyMenu: this.onCursor?.id === thread.id ? this.onCursor.menu : null, keyField: this.onCursor?.id === thread.id ? this.onCursor.field : null,
           details, terminals: terminalsOf(thread, open), isWoken: woken.has(thread.id), hasDraft: thread.id !== active && thread.id in drafts,
