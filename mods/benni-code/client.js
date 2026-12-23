@@ -82,12 +82,14 @@ const FIND_NODE = 'command -v node || for node in "$HOME"/.local/bin/node "$HOME
 
 /**
  * Where exec's programs live: on Windows, Herdr runs them in its WSL distro, which spells the home and the app's
- * folder its own way, and the engine runs there too. { home, appHome }, asked once per window.
+ * folder its own way, and the engine runs there too. { home, appHome }, kept for the whole window.
+ *
+ * Only answers are kept here, never promises: a task that awaits a promise another view started goes on as that view.
+ * What it creates then dies with that view, and it can no longer refollow().
  */
 const NO_WSL = "T3 Code tourne dans WSL : choisis une distribution pour « Cet ordinateur » dans Réglages › Machines de Herdr, puis redémarre Herdr.";
 const GUEST_PATHS = 'printf "%s\\n" "$HOME" && wslpath -a -u "$1"';
 let execPlace = null;
-let execPlaceAsked = null;
 
 async function askExecPlace() {
   if (appWindow()?.platform !== "windows") return { home: home(), appHome: appHome() };
@@ -99,8 +101,8 @@ async function askExecPlace() {
 }
 
 export async function knownExecPlace() {
-  execPlaceAsked ??= askExecPlace().then((place) => { execPlace = place; return place; }, (error) => { execPlaceAsked = null; throw error; });
-  return execPlaceAsked;
+  execPlace ??= await askExecPlace();
+  return execPlace;
 }
 /** The home and the app's folder as exec's programs spell them; Herdr's own until they are known. */
 export const execHome = () => execPlace?.home ?? home();
@@ -160,8 +162,6 @@ export class EngineClient {
     this.outbox = null;
     /** Whether the engine wrote the key it wants to be shown; an older one has none. */
     this.hasKey = false;
-    /** The look under way, which every request made meanwhile waits for. */
-    this.keyLook = null;
     /** When the first answer was asked for, null once it came. */
     this.waitingSince = null;
   }
@@ -202,6 +202,8 @@ export class EngineClient {
   }
 
   async poll(cx, round) {
+    // While copies mount, what follows a settled promise runs as the last one mounted; a sleep comes back as this view.
+    await cx.sleep(0);
     let failures = 0;
     if (this.state.epoch === null) this.sayWaiting(cx, round);
     while (round === this.round) {
@@ -311,10 +313,7 @@ export class EngineClient {
   /** The engine's key, read by curl from its file at each request: `ps` never shows it, and a new key is the one sent. */
   async keyHeader() {
     const file = `${this.folder}/engine-key`;
-    if (!this.hasKey) {
-      this.keyLook ??= exec("/bin/test", ["-r", file]).then(({ code }) => { this.keyLook = null; return code === 0; });
-      this.hasKey = await this.keyLook;
-    }
+    if (!this.hasKey) this.hasKey = (await exec("/bin/test", ["-r", file])).code === 0;
     return this.hasKey ? ["-H", `@${file}`] : [];
   }
 
@@ -331,8 +330,8 @@ export class EngineClient {
   }
 
   async rpc(method, params = {}) {
-    this.outbox ??= this.openOutbox().catch((error) => { this.outbox = null; throw error; });
-    const file = `${await this.outbox}/${randomUUID()}.json`;
+    this.outbox ??= await this.openOutbox();
+    const file = `${this.outbox}/${randomUUID()}.json`;
     await writeTextFile(file, JSON.stringify(params), null);
     underWay.set(file, Date.now());
     let value;
