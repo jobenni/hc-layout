@@ -7,12 +7,18 @@ import { closeOverlay, openOverlay, run } from "herdr";
 import { button } from "../ui/controls.js";
 import { RADIUS, TEXT, tokens } from "../ui/tokens.js";
 
-/** @type {{ question: string, detail: string, verb: string, act: (engine: object, cx: object) => void } | null} */
+/** @type {{ question?: string, detail?: string, verb?: string, act: (engine: object, cx: object) => void } | null} */
 let asked = null;
 
 export function askFirst(question) {
   asked = question;
   openOverlay({ mod: "benni-code", props: { role: "confirm" }, kind: "dialog", frame: "none", width: 420 });
+}
+
+/** Runs `act(engine, cx)` in the copy that runs the window's commands: it outlives the row or the dialog that asks. */
+export function actAsWindow(act) {
+  asked = { act };
+  run("benni-code.confirmed");
 }
 
 /** What the answer yes does, once. */

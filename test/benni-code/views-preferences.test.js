@@ -12,7 +12,7 @@ const { openThread } = await import("../../mods/benni-code/client-navigation.js"
 const { ChatScreen } = await import("../../mods/benni-code/views/chat.js");
 const { SidebarScreen } = await import("../../mods/benni-code/views/sidebar.js");
 const { ConfirmScreen, doConfirmed } = await import("../../mods/benni-code/views/sidebar-confirm.js");
-const { markThreads } = await import("../../mods/benni-code/views/sidebar-actions.js");
+const { deleteThreads, markThreads } = await import("../../mods/benni-code/views/sidebar-actions.js");
 const { sidebarGroups } = await import("../../mods/benni-code/views/sidebar-model.js");
 const { withoutSkills } = await import("../../mods/benni-code/views/composer-model.js");
 const { choosePreference } = await import("../../mods/benni-code/views/settings-preferences.js");
@@ -87,6 +87,17 @@ test("archiving and unpinning ask first, and only a yes does it", async () => {
   assert.equal(host.ran.at(-1)[0], "benni-code.confirmed");
   doConfirmed(sidebar.engine, context());
   await eventually(isArchived, "the archive");
+});
+
+test("several threads are all deleted even though the row that asked closes with its tasks", async () => {
+  const sidebar = mount(SidebarScreen);
+  await shows(sidebar, "Récents");
+  const threads = sidebar.engine.shell.threads.filter(({ id }) => ["t-done", "t-snooze"].includes(id));
+  assert.equal(threads.length, 2);
+  deleteThreads(threads);
+  assert.equal(host.ran.at(-1)[0], "benni-code.confirmed");
+  doConfirmed(sidebar.engine, context());
+  await eventually(() => !sidebar.engine.shell.threads.some(({ id }) => threads.some((thread) => thread.id === id)), "both deletions");
 });
 
 test("the list follows its choices: no group for those at work, projects by name, fewer pages", async () => {

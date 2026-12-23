@@ -13,6 +13,7 @@ const { SidebarScreen } = await import("../../mods/benni-code/views/sidebar.js")
 const { stashed } = await import("../../mods/benni-code/views/composer-drafts.js");
 const { stoppedByHand } = await import("../../mods/benni-code/views/notifications.js");
 const { regenerateTitle, undoLastAction, undoOffer } = await import("../../mods/benni-code/views/sidebar-actions.js");
+const { doConfirmed } = await import("../../mods/benni-code/views/sidebar-confirm.js");
 const { ThreadMenu } = await import("../../mods/benni-code/views/sidebar-menu.js");
 const { tokens } = await import("../../mods/benni-code/ui/tokens.js");
 const { PanelScreen } = await import("../../mods/benni-code/views/chat-panel.js");
@@ -317,6 +318,7 @@ test("deleting asks first, and leaves the thread shown for another", async () =>
   press("Supprimer");
   assert.ok(threadOf(sidebar, "t-failed"), "nothing is gone yet");
   press("Supprimer pour de bon");
+  doConfirmed(sidebar.engine, context());
   await eventually(() => !threadOf(sidebar, "t-failed"), "the thread to go");
   await eventually(() => currentThread() !== "t-failed", "another thread");
 });

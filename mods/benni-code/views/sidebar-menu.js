@@ -137,13 +137,13 @@ export class ThreadMenu {
 
   deletion() {
     const asks = this.engine.shell?.settings.confirmDelete !== false;
-    return { label: "Supprimer", icon: "trash-2", danger: true, ...(asks ? { value: "›", ...this.go("delete") } : { run: (cx) => deleteThreads(this.engine, cx, this.threads) }) };
+    return { label: "Supprimer", icon: "trash-2", danger: true, ...(asks ? { value: "›", ...this.go("delete") } : { run: () => deleteThreads(this.threads) }) };
   }
 
   confirmDelete() {
     return [
       { title: `Supprimer ${howMany(this.threads)} ?` },
-      { label: "Supprimer pour de bon", detail: "La transcription de Claude reste sur le disque", icon: "trash-2", danger: true, run: (cx) => deleteThreads(this.engine, cx, this.threads) },
+      { label: "Supprimer pour de bon", detail: "La transcription de Claude reste sur le disque", icon: "trash-2", danger: true, run: () => deleteThreads(this.threads) },
       { label: "Annuler", icon: "x", run: () => {} },
     ];
   }

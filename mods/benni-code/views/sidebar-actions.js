@@ -7,7 +7,7 @@ import { goTo, listedThreads, openNewThread, openThread, shownThread, tellCopies
 import { plural } from "../ui/format.js";
 import { preference } from "./settings-preferences.js";
 import { noteSideChat } from "./sidebar-choices.js";
-import { askFirst } from "./sidebar-confirm.js";
+import { actAsWindow, askFirst } from "./sidebar-confirm.js";
 import { inverseChange } from "./sidebar-model.js";
 import { openSideThread } from "./side-open.js";
 
@@ -97,16 +97,16 @@ export function undoLastAction(engine, cx) {
   attempt(cx, () => markAll(engine, action.steps));
 }
 
-/** For good, in this app: Claude's transcript and the worktree stay on disk. */
-export function deleteThreads(engine, cx, threads) {
-  attempt(cx, async () => {
+/** For good, in this app: Claude's transcript and the worktree stay on disk. A deleted row ends its own tasks, so the window deletes. */
+export function deleteThreads(threads) {
+  actAsWindow((engine, cx) => attempt(cx, async () => {
     for (const { id } of threads) await engine.rpc("thread.delete", { id });
     notify({ title: threads.length === 1 ? "Thread supprimé" : `${threads.length} threads supprimés`, body: "La transcription de Claude reste sur le disque.", level: "success", timeout: 2500 });
     if (!threads.some(({ id }) => id === shownThread())) return;
     const next = listedThreads().find((id) => !threads.some((thread) => thread.id === id));
     if (next) openThread(next);
     else openNewThread();
-  });
+  }));
 }
 
 export function forkThread(engine, cx, id, at = undefined) {
